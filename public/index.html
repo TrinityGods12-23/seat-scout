@@ -35,16 +35,10 @@
 
   <form id="form" class="panel" autocomplete="off" novalidate>
     <div class="fields">
-      <div class="term">
-        <label for="term">Semester</label>
-        <select id="term" disabled><option>Loading</option></select>
-      </div>
-      <div class="class">
-        <label for="q">Course or class number</label>
-        <input id="q" maxlength="12" autocapitalize="characters" spellcheck="false" aria-describedby="q-hint q-error">
-      </div>
+      <label for="q">Course or class number</label>
+      <input id="q" maxlength="12" autocapitalize="characters" spellcheck="false" aria-describedby="q-hint q-error">
       <button id="find">Find sections</button>
-      <p id="q-hint" class="hint">A course like CSE 110, or a 5-digit class number like 12440.</p>
+      <p id="q-hint" class="hint">A course like CSE 110, or a 5-digit class number like 12440. <span id="semester"></span></p>
       <p id="q-error" class="error" role="alert" hidden></p>
     </div>
 

@@ -110,7 +110,7 @@ async function connectPush() {
 async function allowPush() {
   if (!canPush) {
     drawAlerts();
-    throw new Error(isApple ? "Add Seat Scout to your Home Screen first. The steps are under Install Seat Scout on your phone." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
+    throw new Error(isApple ? "Add Seat Scout to your Home Screen first. The steps are under Install Seat Scout as a web app on your phone." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
   }
   const answer = await Notification.requestPermission();
   if (answer !== "granted") {

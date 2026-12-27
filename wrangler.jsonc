@@ -11,5 +11,12 @@
   "vars": {
     "ASU_API": "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search"
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Every pull request gets its own test copy, with its own empty watch list and no effect on the live site.
+  "previews": {
+    "durable_objects": { "bindings": [{ "name": "WATCHER", "class_name": "Watcher" }] },
+    "vars": {
+      "ASU_API": "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search"
+    }
+  }
 }

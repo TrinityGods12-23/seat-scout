@@ -9,6 +9,13 @@ Watches full ASU classes and sends a browser notification when a seat opens. Fre
   verified with Brevo (`src/mail.ts`). An address gets alerts only after its owner confirms it, and every email has an unsubscribe link.
 - **Numbers:** `/stats` shows visitors, students, classes watched, openings and alerts. Only totals are stored.
 
+## Address
+
+https://myseatscout.pages.dev is a Cloudflare Pages project whose only file, `pages/_worker.js`, passes every request
+to the `seat-scout` Worker through a service binding named `SITE`. It needs no redeploy when the site changes.
+The Worker's own address, https://seat-scout.seatscout.workers.dev, keeps working. Browsers treat the two as
+separate sites, so a watch list made on one doesn't show on the other.
+
 ## Run it
 
 ```

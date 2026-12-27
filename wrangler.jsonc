@@ -10,7 +10,8 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "ASU_API": "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search",
-    "SITE_URL": "https://seat-scout.seatscout.workers.dev"
+    // The public address, used in emails. seat-scout.seatscout.workers.dev works too.
+    "SITE_URL": "https://myseatscout.pages.dev"
   },
   // Email alerts appear once these secrets are set in Cloudflare: BREVO_API_KEY, MAIL_FROM.
   "observability": { "enabled": true },

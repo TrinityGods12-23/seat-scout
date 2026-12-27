@@ -121,6 +121,25 @@ async function allowPush() {
   drawAlerts();
 }
 
+/** Where to look when a notification reached the browser but the device kept it quiet. */
+const hiddenBy = /Windows/.test(navigator.userAgent)
+  ? "Windows is hiding it. Open Windows Settings, System, Notifications: turn notifications on, turn on your browser in the list, and turn off Do not disturb."
+  : /Mac/.test(navigator.userAgent) && !isApple
+    ? "your Mac is hiding it. Open System Settings, Notifications, allow your browser there, and turn off Focus."
+    : "check your device's notification settings for this browser, and turn off Do Not Disturb.";
+
+/** True once the service worker reports that a test alert got here, or false after a while. */
+function testArrives() {
+  return new Promise((done) => {
+    const { serviceWorker } = navigator;
+    const finish = (ok) => { clearTimeout(timer); serviceWorker.removeEventListener("message", heard); done(ok); };
+    const heard = (e) => { if (e.data === "test arrived") finish(true); };
+    const timer = setTimeout(finish, 15_000, false);
+    serviceWorker.addEventListener("message", heard);
+    serviceWorker.startMessages();
+  });
+}
+
 /** The Notification row of the form: what will happen, or what the person has to fix first. */
 function drawAlerts() {
   let text = "Sent by this browser, on this device. No email or account needed.";
@@ -169,6 +188,7 @@ function drawEmail() {
     : email.confirmed ? `Alerts go to ${email.address}.`
     : `Check ${email.address} for a link to confirm it, including the spam folder. No alerts go there until you do.`;
   $("email-go").textContent = email ? "Remove" : "Add email";
+  $("email-test").hidden = !email?.confirmed;
 }
 
 function emailError(text = "") {
@@ -363,8 +383,17 @@ $("email-go").addEventListener("click", () => busy($("email-go"), state.email ? 
 $("email").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("email-go").click(); } });
 $("email").addEventListener("input", () => emailError());
 $("test").addEventListener("click", () => busy($("test"), "Sending", async () => {
+  await navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+  const arrived = testArrives();
   await api("POST", "/api/test");
   say("Test alert sent. It should arrive in a few seconds.");
+  say(await arrived
+    ? `The test reached this browser. If no notification appeared, ${hiddenBy}`
+    : "The test was sent, but hasn't reached this browser yet. Check that the browser is up to date, and that a VPN or ad blocker isn't stopping it.");
+}));
+$("email-test").addEventListener("click", () => busy($("email-test"), "Sending", async () => {
+  await api("POST", "/api/test/email");
+  say("Test email sent. Check your spam folder too.");
 }));
 
 async function refresh() {

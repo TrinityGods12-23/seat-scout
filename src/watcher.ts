@@ -64,6 +64,9 @@ type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert" | "
 /** Arizona stays on UTC-7 all year. */
 const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().slice(0, 10);
 
+/** What an alert email says. */
+const alertText = (title: string, body: string, url?: string) =>
+  `${title}\n${body}\n\n${url ? `Open the class at ASU: ${url}\n\n` : ""}This doesn't hold the seat, so register soon if you still want it.`;
 const keyOf = (term: string, nbr: string) => `${term}-${nbr}`;
 
 async function inParallel<T>(items: T[], work: (item: T) => Promise<void>) {
@@ -292,7 +295,7 @@ export class Watcher extends DurableObject<Env> {
           m.address,
           m.token,
           title,
-          `${title}\n${body}\n\nOpen the class at ASU: ${url}\n\nThis doesn't hold the seat, so register soon if you still want it.`,
+          alertText(title, body, url),
         );
       }
       if (result === "retry") this.sql.exec("UPDATE email_outbox SET tries = tries + 1 WHERE id = ?", m.id);
@@ -573,6 +576,24 @@ export class Watcher extends DurableObject<Env> {
         const message = { title: "Alerts are working", body: "This is how you'll hear about an open seat.", url: "/", tag: "test" };
         const result = await this.push(id, sub, JSON.stringify(message));
         if (result !== "sent") throw new HttpError(502, "The test alert could not be delivered. Turn notifications off and on, then try again.");
+        return { ok: true };
+      }
+
+      case "POST /api/test/email": {
+        this.limit(`test email ${ip}`, 3);
+        const id = this.device(req);
+        // Only ever to a confirmed address, and within the same daily share as confirmations.
+        const row = this.sql
+          .exec<{ address: string; token: string }>("SELECT address, token FROM emails WHERE device = ? AND confirmed = 1", id)
+          .toArray()[0];
+        if (!row) throw new HttpError(409, "Confirm your email first.");
+        if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY) throw new HttpError(503, "No more test emails today. Try again tomorrow.");
+        this.count("confirmation");
+        const title = "Test: CSE 110 has 2 seats open";
+        const watched = this.state(id).watches[0];
+        const text = alertText(title, "This is a sample, not a real opening. Real alerts look like this.", watched?.link);
+        const result = await this.email(row.address, row.token, title, text);
+        if (result !== "sent") throw new HttpError(502, "The test email couldn't be sent. Try again later.");
         return { ok: true };
       }
 

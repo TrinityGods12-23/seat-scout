@@ -62,6 +62,7 @@ section{display:grid;gap:10px}
 .alerts label .hint{font-weight:400}
 #email-row{align-items:start}#email-row label{padding-top:9px}#email-text{padding-top:9px}#email-row .error,#email-hint{margin-top:5px}
 #email-go{min-width:136px}
+.acts{display:flex;flex-wrap:wrap;gap:10px}
 .alerts p{max-width:76ch}
 .alerts ol{padding-left:20px;margin-top:4px}
 .alerts.warn{background:var(--warn)}

@@ -29,7 +29,8 @@ npm run deploy      # needs a free Cloudflare account
 ## Limits
 
 Sized for Cloudflare's free plan. Up to 60 different classes are checked every 30 seconds. Beyond that the
-wait grows evenly: 120 classes take a minute, 600 take five. Any number of students can watch the same class.
+wait grows evenly: 120 classes take a minute and 900 take seven and a half. No more are accepted, because the
+page promises checks at most eight minutes apart. Any number of students can watch the same class.
 A burst of alerts goes out at about 13 every 15 seconds.
 
 Emails stop at 290 a day, because Brevo's free plan allows 300. Past that, browser notifications still go out.

@@ -36,7 +36,7 @@
     <path d="M0 23h296"/>
   </svg>
   <h1>Get notified when an ASU class opens.</h1>
-  <p>Enter an ASU class and we'll watch for an available seat!</p>
+  <p>Enter an ASU class and we'll watch for an available seat! You can watch up to 8 classes at a time.</p>
 </div>
 
 <main class="page">
@@ -96,7 +96,7 @@
 
   <section aria-labelledby="mine-title">
     <div class="head">
-      <h2 id="mine-title" tabindex="-1">Active watches</h2>
+      <h2 id="mine-title" tabindex="-1">Active watches <span id="used"></span></h2>
       <p id="pulse" class="hint"></p>
     </div>
     <div class="panel flush">
@@ -106,6 +106,7 @@
         <tbody id="watches"></tbody>
       </table>
     </div>
+    <p class="hint">Seat Scout is new. As more people join, checks may slow down, but never to more than 8 minutes apart, and we'll keep making them faster.</p>
   </section>
 
   <section id="install" aria-labelledby="install-title">
@@ -168,9 +169,10 @@
     <details><summary>Can I install Seat Scout from Samsung Internet?</summary><p>Only as a browser shortcut: tap the three dots in the bottom right-hand corner, Add page to, then Home screen. To get the real app with alerts, <a href="#install">install it from Chrome</a>. If you already installed the app from Samsung Internet, remove it first, because it stops alerts in that browser too.</p></details>
     <details><summary>I set it up on my phone. Why is my laptop quiet?</summary><p>Each device and browser has its own list. Open Seat Scout on the other one and add your classes there too.</p></details>
     <details id="faq-email" hidden><summary>Why didn't I get an email?</summary><p>Emails start only after you open the link we send and press Confirm. Check your spam folder for both the link and the alerts. We can send only a limited number of emails a day, so keep notifications on as well if you can.</p></details>
-    <details><summary>The class has open seats. Why wasn't I told?</summary><p>We alert you when a class goes from full to open. If it already had open seats when you added it, you'll hear only if it fills up and opens again.</p></details>
+    <details><summary>The class has open seats. Why wasn't I told?</summary><p>We alert you when a class goes from full to open. If it already had open seats when you added it, you'll hear only if it fills up and opens again. For a class with reserved seats, also check which seats you asked to hear about.</p></details>
     <h3>How alerts work</h3>
-    <details><summary>When will I get an alert?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. We check about every 30 seconds. When many classes are being watched, it can take longer.</p></details>
+    <details><summary>When will I get an alert?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. We check about every 30 seconds. When many classes are being watched, it can take up to 8 minutes.</p></details>
+    <details><summary>What are reserved seats?</summary><p>Seats that ASU holds for certain students, such as those in a particular program. ASU's numbers don't say which students, so check that you qualify. If your class has reserved seats, you can choose to hear about any seat, only unreserved seats, or only reserved ones. You'll find the choice beside the class under Active watches.</p></details>
     <details><summary>Does Seat Scout save the seat or register me?</summary><p>No. You register yourself at ASU, and someone else may get there first. If some of the seats are reserved for certain students, the alert says so.</p></details>
     <details><summary>Should I use my phone or my laptop?</summary><p>Your phone, if you can. A laptop shows notifications only while it's awake and the browser is running.</p></details>
     <details><summary>When does a watch end?</summary><p>When registration for that class ends, or when you press Stop.</p></details>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asuLink, endOfDay, parseQuery, toSection } from "../src/asu.ts";
+import { asuLink, endOfDay, newlyOpen, parseQuery, toSection, WANTS } from "../src/asu.ts";
 import { b64url, createVapidKeys, encrypt, unb64url, validSubscription, vapidHeader } from "../src/push.ts";
 import { cleanEmail } from "../src/mail.ts";
 import { asuRow } from "./fixtures.ts";
@@ -28,6 +28,28 @@ test("never guesses a seat count", () => {
   assert.equal(toSection(row), null);
   assert.equal(toSection(asuRow({ cap: 30, taken: 34 }))!.open, 0);
   assert.equal(toSection(asuRow({ status: "X" }))!.open, 0);
+});
+
+test("counts reserved seats the way ASU lists them", () => {
+  const held = (cap: number, taken: number, groups: [number, number][], reserved = "Y") => toSection(asuRow({ cap, taken, reserved, groups }))!.held;
+  assert.equal(held(72, 32, [[30, 9], [10, 2]]), 29);
+  assert.equal(held(450, 414, [[1, 23], [50, 50], [1, 100]]), 0, "closed groups stay listed with a size of 1");
+  assert.equal(held(40, 40, [[40, 36]]), 0, "a full class has nothing to offer");
+  assert.equal(held(40, 18, [[40, 15]]), 22, "never more than the open seats");
+  assert.equal(held(30, 10, [[1, 0]], "N"), 0);
+});
+
+test("each choice hears only about its own seats", () => {
+  const s = (open: number, held: number, reserved = "Y") => toSection(asuRow({ cap: 40, taken: 40 - open, reserved, groups: [[held, 0]] }))!;
+  const hears = (a: ReturnType<typeof s>, b: ReturnType<typeof s>) => WANTS.filter((w) => newlyOpen(a, b, w));
+  assert.deepEqual(hears(s(0, 0), s(2, 2)), ["any", "reserved"]);
+  assert.deepEqual(hears(s(0, 0), s(2, 0)), ["any", "general"]);
+  assert.deepEqual(hears(s(2, 2), s(3, 2)), ["any", "general"], "an unreserved seat beside reserved ones");
+  assert.deepEqual(hears(s(2, 2), s(4, 4)), []);
+  assert.deepEqual(hears(s(5, 0, "N"), s(5, 2)), [], "seats set aside later are not an opening");
+  assert.deepEqual(hears(s(0, 0, "N"), s(1, 0, "N")), ["any", "general", "reserved"], "no reserved seats, so every seat counts");
+  assert.deepEqual(hears(s(3, 0, "N"), s(4, 0, "N")), []);
+  assert.deepEqual(hears({ ...s(5, 0), held: NaN }, s(5, 2)), [], "a reading saved before reserved seats were counted");
 });
 
 test("a deadline lasts until midnight in Arizona", () => {

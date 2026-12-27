@@ -4,45 +4,58 @@
 <meta charset="utf-8">
 <title>Seat Scout in numbers</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#8c1d40">
 <meta name="robots" content="noindex">
 <link rel="icon" href="/icon-192.png">
 <link rel="stylesheet" href="/style.css">
 <style>
-.totals{display:grid;margin:0}#since{margin-top:12px}
-.totals{grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 24px}
-.totals dd{font-size:clamp(32px,6vw,52px);font-weight:800;line-height:1.05;letter-spacing:-.02em;color:var(--ink)}
+.totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 24px;margin:0;padding:18px 20px}
 .totals div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
-.totals dt{font-weight:500;color:var(--soft)}
-#chart{display:flex;align-items:flex-end;gap:2px;height:180px;border-bottom:1px solid var(--line)}
+.totals dd{margin:0;font-size:30px;font-weight:700;line-height:1.15}
+.totals dt{color:var(--soft)}
+.chart{padding:18px 20px;display:grid;gap:6px}
+#chart{display:flex;align-items:flex-end;gap:2px;height:150px;border-bottom:1px solid var(--field)}
 #chart div{flex:1;height:100%;display:flex;align-items:flex-end}
-#chart i{display:block;width:100%;background:light-dark(#463fb0,#aebcff);border-radius:4px 4px 0 0}
-#chart div:hover i,#chart div:focus-visible i{background:var(--go)}
-.ends{display:flex;justify-content:space-between;font-size:14px;color:var(--soft)}
-#read{min-height:1.5em;font-weight:600}
-table{border-collapse:collapse;margin-top:10px}td,th{text-align:left;padding:4px 28px 4px 0;font-variant-numeric:tabular-nums}
-summary{cursor:pointer;padding-block:10px}
-@media(max-width:560px){.totals{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#chart i{display:block;width:100%;background:var(--maroon);border-radius:3px 3px 0 0}
+#chart div:hover i,#chart div:focus-visible i{background:var(--maroon-dark)}
+.ends{display:flex;justify-content:space-between}
+#read{min-height:1.45em;font-weight:600}
+.chart details{border:0}.chart summary{padding-bottom:0}.chart table{width:auto;margin-top:8px}
+.chart thead{position:static;clip-path:none;width:auto;height:auto}.chart table{display:table}.chart tbody{display:table-row-group}
+.chart tr{display:table-row}.chart td,.chart th{display:table-cell;padding:4px 32px 4px 0;border:0}.chart thead{display:table-header-group}
+@media(max-width:560px){.totals{grid-template-columns:repeat(2,minmax(0,1fr));padding:16px}}
 </style>
 </head>
 <body>
-<header class="hall">
-  <div class="top"><a class="name" href="/">Seat Scout</a></div>
-  <div class="pitch"><h1>Seat Scout in numbers</h1><p id="since"></p></div>
+<header>
+  <div class="page bar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="#ffc627" d="M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3z"/><path fill="#8c1d40" d="M3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z"/></svg>
+      <strong>Seat Scout</strong> <span>for ASU students</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/#how">How it works</a>
+      <a href="/#faq">FAQ</a>
+      <a href="https://github.com/TrinityGods12-23/seat-scout">GitHub</a>
+    </nav>
+  </div>
 </header>
-<main>
-  <p id="notice" role="alert" hidden></p>
-  <dl class="totals" id="totals"></dl>
+<main class="page">
+  <div class="intro"><h1>Seat Scout in numbers</h1><p id="since"></p></div>
+  <p id="notice" class="error" role="alert" hidden></p>
+  <dl class="panel totals" id="totals"></dl>
   <section>
     <h2>Visitors per day, last 30 days</h2>
-    <p id="read" aria-live="polite"></p>
-    <div><div id="chart"></div><div class="ends"><span id="from"></span><span>Today</span></div></div>
-    <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Visitors</th></tr></thead><tbody id="table"></tbody></table></details>
+    <div class="panel chart"><p id="read" aria-live="polite"></p>
+    <div id="chart"></div><div class="ends hint"><span id="from"></span><span>Today</span></div>
+    <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Visitors</th></tr></thead><tbody id="table"></tbody></table></details></div>
   </section>
   <section>
     <h2>How these are counted</h2>
-    <p id="empty">Each browser counts as one visitor, so someone who uses a phone and a laptop counts twice. Known bots are left out. An alert counts when the phone's or browser's notification service accepts it. No names, addresses or accounts are collected.</p>
+    <p>Each browser counts as one visitor, so someone who uses a phone and a laptop counts twice. Known bots are left out. An alert counts when the phone's or browser's notification service accepts it. No names, addresses or accounts are collected.</p>
   </section>
 </main>
+<footer><p class="page">Seat Scout is an independent student project and is not affiliated with Arizona State University.</p></footer>
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const el = (tag, text = "") => Object.assign(document.createElement(tag), { textContent: text });

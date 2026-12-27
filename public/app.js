@@ -15,6 +15,13 @@ const stored = {
 let device = stored.get("device");
 if (!device) stored.set("device", (device = crypto.randomUUID()));
 
+/** Gives up on a step that may never finish. The error is marked `late`. */
+function within(ms, step, message) {
+  let timer;
+  const late = new Promise((_, fail) => { timer = setTimeout(() => fail(Object.assign(new Error(message), { late: true })), ms); });
+  return Promise.race([step, late]).finally(() => clearTimeout(timer));
+}
+
 async function api(method, path, body) {
   let res;
   try {
@@ -22,8 +29,10 @@ async function api(method, path, body) {
       method,
       headers: { "X-Device": device, ...(body && { "Content-Type": "application/json" }) },
       body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
     });
-  } catch {
+  } catch (e) {
+    if (e.name === "TimeoutError") throw new Error("Seat Scout took too long to answer. Try again.");
     throw new Error("Can't reach Seat Scout. Check your connection.");
   }
   const data = await res.json().catch(() => null);
@@ -67,6 +76,8 @@ async function busy(button, label, work, fail = (m) => say(m, true)) {
 
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+// An app installed from Samsung Internet never shows the notification question, and the request never finishes.
+const samsungApp = installed && /SamsungBrowser/.test(navigator.userAgent);
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 let config = null;
@@ -89,7 +100,9 @@ function sameKey(sub) {
 }
 
 /** Gives the server this browser's current push address, creating one if needed. */
-async function connectPush() {
+const connectPush = () => within(20_000, subscribe(), "Turning on notifications took too long. Try again in a minute.");
+
+async function subscribe() {
   await navigator.serviceWorker.register("/sw.js");
   const worker = await navigator.serviceWorker.ready;
   let sub = await worker.pushManager.getSubscription();
@@ -106,13 +119,34 @@ async function connectPush() {
   state.alertsOn = true;
 }
 
+let asking = null;
+let unanswered = false;
+
+/** Asks once, and waits only so long: some phones never show the question. A late answer still counts. */
+function askPermission() {
+  if (Notification.permission !== "default") return Notification.permission;
+  asking ??= Notification.requestPermission().then((answer) => {
+    if (unanswered && answer === "granted") connectPush().then(refresh).catch(() => {});
+    unanswered = false;
+    drawAlerts();
+    return answer;
+  }).finally(() => { asking = null; });
+  return within(samsungApp || unanswered ? 3_000 : 10_000, asking, samsungApp
+    ? `Samsung Internet can't turn on notifications in an installed app. ${config?.email ? "Add your email above, or use" : "Use"} Chrome instead.`
+    : "Notifications are still off. If your device is asking about them, tap Allow, then try again.").catch((e) => {
+    if (e.late) unanswered = true;
+    drawAlerts();
+    throw e;
+  });
+}
+
 /** Must be the first thing a click does: browsers only show the question right after a tap. */
 async function allowPush() {
   if (!canPush) {
     drawAlerts();
     throw new Error(isApple ? "Add Seat Scout to your Home Screen first. The steps are under Install Seat Scout as a web app on your phone." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
   }
-  const answer = await Notification.requestPermission();
+  const answer = await askPermission();
   if (answer !== "granted") {
     drawAlerts();
     throw new Error("Seat Scout can't alert you until notifications are allowed.");
@@ -156,6 +190,11 @@ function drawAlerts() {
   } else if (state.alertsOn) {
     text = "On for this device.";
     warn = false;
+  } else if (samsungApp && Notification.permission === "default") {
+    text = "Samsung Internet can't turn on notifications in an installed app. Open Seat Scout in Chrome, install it from there, and add your classes in that app.";
+  } else if (unanswered) {
+    text = "Off for this device. If your phone or computer is asking about notifications, tap Allow. If you don't see a question, open Seat Scout in your browser and turn them on there.";
+    turnOn = true;
   } else if (state.watches.length) {
     text = "Off for this device, so you won't hear about open seats.";
     turnOn = true;
@@ -197,7 +236,7 @@ function emailError(text = "") {
 
 // ---- Installing: Android browsers can offer it as one button ----
 
-if (/Android/.test(navigator.userAgent)) {
+if (/Android/.test(navigator.userAgent) && !/SamsungBrowser/.test(navigator.userAgent)) {
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     $("install-now").hidden = false;
@@ -370,7 +409,10 @@ $("watch").addEventListener("click", () => {
   let wanted = direct ? [] : found.sections.filter((s) => picked.has(idOf(s)));
   busy($("watch"), "Adding", async () => {
     // Someone with a confirmed email can go on without browser notifications.
-    await allowPush().catch((e) => { if (!state.email?.confirmed) throw e; });
+    const byEmail = state.email?.confirmed;
+    if (!byEmail || !(samsungApp || unanswered)) {
+      await allowPush().catch((e) => { if (!byEmail) throw new Error(`Not added. ${e.message}`); });
+    }
     if (direct && config.terms.length === 1) wanted = [{ term: config.terms[0].value, nbr: typed }];
     else if (direct) {
       // ASU reuses class numbers, so the same one can be in two semesters.
@@ -447,7 +489,7 @@ drawAlerts();
 try {
   await loadConfig();
   // Push addresses can change without notice, so confirm this one on every visit.
-  if (canPush && Notification.permission === "granted") await connectPush().catch(() => {});
+  if (canPush && Notification.permission === "granted") connectPush().then(refresh).catch(() => {});
 } catch (e) {
   say(e.message, true);
 }

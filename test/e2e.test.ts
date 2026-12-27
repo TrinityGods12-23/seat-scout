@@ -125,6 +125,8 @@ test("a full class opens and everyone watching hears about it once", async () =>
   assert.equal((await c.call("POST", `/api/email/confirm?token=${token}`)).status, 200);
   assert.equal((await c.call("POST", "/api/test/email")).status, 200);
   assert.deepEqual([mails[1].to, mails[1].subject], [[{ email: "c@example.com" }], "Test: CSE 110 has 2 seats open"]);
+  assert.equal((await c.call("POST", "/api/test/email")).status, 200);
+  assert.equal((await c.call("POST", "/api/test/email")).status, 429, "two test emails a day");
   assert.equal((await c.call("POST", "/api/watches", watching)).data.watches.length, 1);
   assert.equal((await c.call("POST", "/api/email/confirm?token=wrong")).status, 404);
 
@@ -147,9 +149,9 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("both alerts", () => a.got().length === 1 && b.got().length === 1, 150);
   const alert = a.decrypt(a.got()[0].body);
   assert.equal(alert.title, "CSE 100 has 2 seats open");
-  await until("the email", () => mails.length === 3);
-  assert.deepEqual([mails[2].to, mails[2].subject], [[{ email: "c@example.com" }], "CSE 100 has 2 seats open"]);
-  assert.match(mails[2].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
+  await until("the email", () => mails.length === 4);
+  assert.deepEqual([mails[3].to, mails[3].subject], [[{ email: "c@example.com" }], "CSE 100 has 2 seats open"]);
+  assert.match(mails[3].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
   assert.match(alert.body, /Class 12440/);
   assert.match(alert.url, /^https:\/\/catalog\.apps\.asu\.edu\/.*keywords=12440&.*term=2271$/);
   assert.match(a.got()[0].headers.authorization, /^vapid t=.+, k=.+/);
@@ -159,7 +161,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("another check", () => checks > seen);
   await new Promise((r) => setTimeout(r, 2500));
   assert.equal(pushes.length, 2);
-  assert.equal(mails.length, 3);
+  assert.equal(mails.length, 4);
 
   // Totals, and a visit that is counted without an id.
   const ua = { "User-Agent": "Mozilla/5.0" };
@@ -173,7 +175,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   pushStatus = [410];
   await a.call("POST", "/api/test");
   assert.equal((await a.call("GET", "/api/state")).data.alertsOn, false);
-  await fetch(mails[2].headers["List-Unsubscribe"].slice(1, -1), { method: "POST" });
+  await fetch(mails[3].headers["List-Unsubscribe"].slice(1, -1), { method: "POST" });
   assert.equal((await c.call("GET", "/api/state")).data.email, null, "unsubscribing deletes the address");
   for (const x of [a, b, c]) assert.equal((await x.call("DELETE", "/api/watches?id=2271-12440")).data.watches.length, 0);
   assert.equal((await a.call("GET", "/api/stats")).data.watchingNow, 0);

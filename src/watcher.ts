@@ -32,6 +32,7 @@ const MAX_CLASSES = 1500;
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
 const CONFIRMATIONS_PER_DAY = 80;
+const TEST_EMAILS_PER_DAY = 2;
 /** An alert older than this is dropped: the seat is most likely gone. */
 const ALERT_LIFE_MS = 15 * 60_000;
 const DEAD_DEVICE_MS = 30 * 86_400_000;
@@ -110,6 +111,9 @@ export class Watcher extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS emails (
           device TEXT PRIMARY KEY, address TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
           confirmed INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS test_emails (
+          day TEXT NOT NULL, device TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, device)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS email_outbox (
           id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
@@ -441,6 +445,7 @@ export class Watcher extends DurableObject<Env> {
         this.dropIfUnwatched(id);
       }
     }
+    this.sql.exec("DELETE FROM test_emails WHERE day < ?", arizonaDay(now));
     this.sql.exec("DELETE FROM emails WHERE confirmed = 0 AND created < ?", now - UNCONFIRMED_MS);
     this.sql.exec(
       "DELETE FROM emails WHERE created < ? AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.device = emails.device)",
@@ -588,6 +593,17 @@ export class Watcher extends DurableObject<Env> {
           .toArray()[0];
         if (!row) throw new HttpError(409, "Confirm your email first.");
         if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY) throw new HttpError(503, "No more test emails today. Try again tomorrow.");
+        const day = arizonaDay(Date.now());
+        const used = this.sql
+          .exec<{ n: number }>(
+            "INSERT INTO test_emails (day, device, n) VALUES (?, ?, 1) ON CONFLICT (day, device) DO UPDATE SET n = n + 1 RETURNING n",
+            day,
+            id,
+          )
+          .one().n;
+        if (used > TEST_EMAILS_PER_DAY) {
+          throw new HttpError(429, `You can send ${TEST_EMAILS_PER_DAY} test emails a day. Real alerts aren't affected.`);
+        }
         this.count("confirmation");
         const title = "Test: CSE 110 has 2 seats open";
         const watched = this.state(id).watches[0];

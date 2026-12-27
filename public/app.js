@@ -101,7 +101,9 @@ function sameKey(sub) {
 }
 
 /** Gives the server this browser's current push address, creating one if needed. */
-const connectPush = () => within(20_000, subscribe(), "Turning on notifications took too long. Try again in a minute.");
+let connecting = null;
+const connectPush = () => connecting ??= within(20_000, subscribe(), "Turning on notifications took too long. Try again in a minute.")
+  .finally(() => { connecting = null; });
 
 async function subscribe() {
   await navigator.serviceWorker.register("/sw.js");
@@ -514,9 +516,15 @@ try {
 await refresh().catch((e) => { if (!loaded) $("empty").textContent = e.message; });
 setInterval(() => { if (!document.hidden && (state.watches.length || state.email)) refresh().catch(() => {}); }, 30_000);
 setInterval(drawTimes, 1000);
-document.addEventListener("visibilitychange", async () => {
-  if (document.hidden) return;
-  // They may have just allowed notifications in the browser or the phone's settings.
-  if (config && canPush && !state.alertsOn && Notification.permission === "granted") await connectPush().catch(() => {});
-  refresh().catch(() => {});
-});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh().catch(() => {}); });
+// Notifications can also be allowed or blocked in the browser's or phone's own settings while this page is open.
+if (canPush) {
+  let last = Notification.permission;
+  setInterval(() => {
+    if (!config || last === Notification.permission) return;
+    last = Notification.permission;
+    dismissed = unanswered = false;
+    drawAlerts();
+    if (last === "granted" && !state.alertsOn) connectPush().then(refresh).catch(() => {});
+  }, 1000);
+}

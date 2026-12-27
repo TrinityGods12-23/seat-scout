@@ -178,13 +178,13 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:15px;padding
   .choose td:nth-child(2){grid-column:2;grid-row:1}
   .choose td:nth-child(5){grid-column:3;width:auto}
   .choose td:empty{display:none}
-  .mine tr{grid-template-columns:minmax(0,1fr) auto auto}
+  .mine tr{display:flex;flex-wrap:wrap;align-items:center}
   .mine .act{margin-top:0}
-  .mine td:nth-child(1){grid-area:1/1/2/3}
-  .mine td:nth-child(2){grid-area:2/1/3/4}
-  .mine td:nth-child(3){grid-area:1/3}
-  .mine td:nth-child(4){grid-area:3/1;align-self:center}
-  .mine td:nth-child(5){grid-area:3/2/4/4}
+  .mine td:nth-child(1){flex:1 1 50%;min-width:0}
+  .mine td:nth-child(2){order:1;flex:0 0 100%}
+  .mine td:nth-child(3){align-self:start}
+  .mine td:nth-child(4){order:2;margin-right:auto;min-width:9.5em} /* Fits "Checked 59 sec ago", so the row keeps its shape while the time counts up. */
+  .mine td:nth-child(5){order:3}
   .mine td.ago::before{content:"Checked "}
 }
 @media(max-width:400px){nav{gap:16px}nav a{font-size:15px}}

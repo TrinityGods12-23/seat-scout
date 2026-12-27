@@ -1,4 +1,5 @@
-@font-face{font-family:"Source Sans 3";src:url(/font.woff2) format("woff2");font-weight:200 900;font-display:swap}
+@font-face{font-family:Figtree;src:url(/font.woff2) format("woff2");font-weight:300 900;font-display:swap}
+@font-face{font-family:"Barlow Condensed";src:url(/title.woff2) format("woff2");font-weight:700;font-display:swap}
 :root{color-scheme:light;
   --maroon:#8c1d40;--maroon-dark:#6d1532;--gold:#ffc627;
   --ink:#262626;--soft:#5c5c5c;--line:#d6d6d6;--field:#8a8a8a;--ground:#f5f5f5;
@@ -11,7 +12,7 @@
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html{scroll-padding-top:16px}
-body{margin:0;background:var(--ground);color:var(--ink);font:17px/1.45 "Source Sans 3",Arial,sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--ground);color:var(--ink);font:17px/1.45 Figtree,Arial,sans-serif;font-variant-numeric:tabular-nums}
 h1,h2,p,ol{margin:0}
 h1{font-size:30px;line-height:1.2;font-weight:700}
 h2{font-size:20px;line-height:1.3;font-weight:700}
@@ -53,6 +54,14 @@ nav{display:flex;gap:22px;margin-left:auto}
 nav a{color:var(--ink);text-decoration:none;display:flex;align-items:center;min-height:44px;font-size:16px}
 nav a:hover{color:var(--accent);text-decoration:underline}
 
+.banner{position:relative;overflow:hidden;background:var(--maroon);color:#fff;text-align:center;padding:26px 20px 84px}
+.banner h1{font:700 56px/1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;text-transform:uppercase;letter-spacing:.01em;text-wrap:balance}
+.banner p{font-size:19px;margin-top:6px}
+.banner>svg{display:block;width:296px;max-width:100%;margin:0 auto 16px;overflow:visible;fill:none;stroke:#dfb3c2;stroke-width:1.2}
+.banner .open{fill:var(--gold);stroke:none}
+.banner::before,.banner::after{content:"";position:absolute;inset-block:18px 0;width:calc(50% - 480px);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='60' fill='%23a8436a' fill-opacity='.5'%3E%3Cdefs%3E%3Cpath id='s' d='M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3zM3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z'/%3E%3C/defs%3E%3Cuse href='%23s'/%3E%3Cuse href='%23s' x='24' y='30'/%3E%3C/svg%3E") right top}
+.banner::before{left:0}.banner::after{right:0;background-position:left top}
+.banner+main{position:relative;margin-top:-52px;padding-top:0}
 main{padding-block:28px 40px;display:grid;gap:32px}
 .intro{display:grid;gap:4px;margin-bottom:-14px}
 .intro p{color:var(--soft)}
@@ -130,6 +139,7 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:15px;padding
 @media(max-width:720px){
   h1{font-size:26px}
   main{padding-top:20px;gap:28px}
+  .banner{padding:22px 20px 74px}.banner h1{font-size:40px}.banner p{font-size:17px}
   .brand span{display:none}
   .bar{padding-block:6px 0}
   nav{order:1;width:100%;margin:0;gap:20px}

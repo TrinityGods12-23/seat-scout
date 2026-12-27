@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endOfDay, parseQuery, toSection } from "../src/asu.ts";
+import { asuLink, endOfDay, parseQuery, toSection } from "../src/asu.ts";
 import { b64url, createVapidKeys, encrypt, unb64url, validSubscription, vapidHeader } from "../src/push.ts";
+import { cleanEmail } from "../src/mail.ts";
 import { asuRow } from "./fixtures.ts";
 
 test("reads course names and class numbers the way students type them", () => {
@@ -70,4 +71,16 @@ test("only real push services are accepted", async () => {
   assert.ok(!ok("https://fcm.googleapis.com.evil.com/x"));
   assert.ok(!ok("http://fcm.googleapis.com/x"));
   assert.ok(!ok("http://127.0.0.1/x"));
+});
+
+test("the ASU link leaves out the setting that blanks ASU's page", () => {
+  const url = new URL(asuLink("2271", "34639"));
+  assert.equal(url.searchParams.get("keywords"), "34639");
+  assert.equal(url.searchParams.get("term"), "2271");
+  assert.equal(url.searchParams.has("refine"), false);
+});
+
+test("email addresses are checked before anything is sent", () => {
+  assert.equal(cleanEmail(" Sparky@ASU.edu "), "sparky@asu.edu");
+  for (const bad of ["", "sparky", "a@b", "a b@asu.edu", "a@asu.edu,b@asu.edu", "a@asu.edu\nBcc: x@y.com", 5]) assert.equal(cleanEmail(bad), null);
 });

@@ -54,9 +54,20 @@ export function searchPath(term: string, query: Query): string {
   return `/classes?${params}`;
 }
 
-/** The page on ASU's site that shows one section. */
+/**
+ * The page on ASU's site that shows one section. It must not carry `refine`: ASU's page
+ * adds that itself, and a second copy makes its search fail and the page go blank.
+ */
 export function asuLink(term: string, nbr: string): string {
-  return `https://catalog.apps.asu.edu/catalog/classes/classlist${searchPath(term, { nbr }).slice("/classes".length)}`;
+  const params = new URLSearchParams({
+    campusOrOnlineSelection: "A",
+    honors: "F",
+    keywords: nbr,
+    promod: "F",
+    searchType: "all",
+    term,
+  });
+  return `https://catalog.apps.asu.edu/catalog/classes/classlist?${params}`;
 }
 
 async function get(base: string, path: string): Promise<any> {

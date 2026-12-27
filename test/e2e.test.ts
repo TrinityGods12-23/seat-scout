@@ -17,6 +17,7 @@ let blip = false;
 let asuFails = false;
 let checks = 0;
 let pushStatus: number[] = [];
+const mails: any[] = [];
 const pushes: { path: string; body: Buffer; headers: any }[] = [];
 
 const mock = createServer((req, res) => {
@@ -28,6 +29,11 @@ const mock = createServer((req, res) => {
       if (status === 201) pushes.push({ path: url.pathname, body: Buffer.concat(parts), headers: req.headers });
       res.writeHead(status).end();
     });
+    return;
+  }
+  if (url.pathname === "/mail") {
+    let text = "";
+    req.on("data", (p) => (text += p)).on("end", () => { mails.push(JSON.parse(text)); res.writeHead(201).end("{}"); });
     return;
   }
   if (asuFails) return void res.writeHead(500).end();
@@ -83,7 +89,8 @@ before(async () => {
   const env: NodeJS.ProcessEnv = { ...process.env, WRANGLER_SEND_METRICS: "false" };
   for (const k of Object.keys(env)) if (/^https?_proxy$/i.test(k)) delete env[k];
   app = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "8799", "--ip", "127.0.0.1",
-    "--persist-to", mkdtempSync(join(tmpdir(), "seat-")), "--var", `ASU_API:${mockOrigin}`, "--var", `DEV_PUSH_ORIGIN:${mockOrigin}`, "--var", "DEV_SPEED:6"],
+    "--persist-to", mkdtempSync(join(tmpdir(), "seat-")), "--var", `ASU_API:${mockOrigin}`, "--var", `DEV_PUSH_ORIGIN:${mockOrigin}`, "--var", "DEV_SPEED:6",
+    "--var", `DEV_MAIL_API:${mockOrigin}/mail`, "--var", "BREVO_API_KEY:test", "--var", "MAIL_FROM:from@example.com", "--var", `SITE_URL:${APP}`],
     { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let log = "";
   app.stdout!.on("data", (d) => (log += d));
@@ -105,6 +112,19 @@ test("a full class opens and everyone watching hears about it once", async () =>
   assert.equal((await a.call("POST", "/api/watches", { term: "2271", nbr: "11111" })).status, 409, "registration over");
   assert.equal((await a.call("PUT", "/api/device", { ...a.sub(), endpoint: "https://evil.example/x" })).status, 400);
 
+  // Someone who uses email only: nothing works until the address is confirmed.
+  const c = browser();
+  const watching = { term: "2271", nbr: "12440" };
+  assert.equal((await c.call("PUT", "/api/email", { address: "nope" })).status, 400);
+  assert.equal((await c.call("PUT", "/api/email", { address: "c@example.com" })).data.email.confirmed, false);
+  assert.equal((await c.call("POST", "/api/watches", watching)).status, 409);
+  const token = /confirm=(\w+)/.exec(mails[0].textContent)![1];
+  assert.equal((await fetch(`${APP}/email?confirm=${token}`)).status, 200);
+  assert.equal((await c.call("GET", "/api/state")).data.email.confirmed, false, "opening the link alone changes nothing");
+  assert.equal((await c.call("POST", `/api/email/confirm?token=${token}`)).status, 200);
+  assert.equal((await c.call("POST", "/api/watches", watching)).data.watches.length, 1);
+  assert.equal((await c.call("POST", "/api/email/confirm?token=wrong")).status, 404);
+
   // One bad reading must not wake anyone.
   let seen = checks;
   blip = true;
@@ -124,8 +144,11 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("both alerts", () => a.got().length === 1 && b.got().length === 1, 150);
   const alert = a.decrypt(a.got()[0].body);
   assert.equal(alert.title, "CSE 100 has 2 seats open");
+  await until("the email", () => mails.length === 2);
+  assert.deepEqual([mails[1].to, mails[1].subject], [[{ email: "c@example.com" }], "CSE 100 has 2 seats open"]);
+  assert.match(mails[1].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
   assert.match(alert.body, /Class 12440/);
-  assert.match(alert.url, /^https:\/\/catalog\.apps\.asu\.edu\/.*term=2271&keywords=12440$/);
+  assert.match(alert.url, /^https:\/\/catalog\.apps\.asu\.edu\/.*keywords=12440&.*term=2271$/);
   assert.match(a.got()[0].headers.authorization, /^vapid t=.+, k=.+/);
 
   // Still open on the next check: no repeat.
@@ -133,6 +156,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("another check", () => checks > seen);
   await new Promise((r) => setTimeout(r, 2500));
   assert.equal(pushes.length, 2);
+  assert.equal(mails.length, 2);
 
   // Totals, and a visit that is counted without an id.
   const ua = { "User-Agent": "Mozilla/5.0" };
@@ -140,12 +164,14 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await fetch(`${APP}/api/visit`, { method: "POST", headers: ua, body: '{"first":false}' });
   await fetch(`${APP}/api/visit`, { method: "POST", headers: { "User-Agent": "Googlebot" }, body: '{"first":true}' });
   const { data: s } = await a.call("GET", "/api/stats");
-  assert.deepEqual([s.visitors, s.days.at(-1).visitors, s.students, s.watches, s.classes, s.openings, s.alerts], [1, 2, 2, 2, 1, 1, 2]);
+  assert.deepEqual([s.visitors, s.days.at(-1).visitors, s.students, s.watches, s.classes, s.openings, s.alerts], [1, 2, 3, 3, 1, 1, 3]);
 
   // An address the browser has given up is forgotten, and stopping ends the checks.
   pushStatus = [410];
   await a.call("POST", "/api/test");
   assert.equal((await a.call("GET", "/api/state")).data.alertsOn, false);
-  for (const x of [a, b]) assert.equal((await x.call("DELETE", "/api/watches?id=2271-12440")).data.watches.length, 0);
+  await fetch(mails[1].headers["List-Unsubscribe"].slice(1, -1), { method: "POST" });
+  assert.equal((await c.call("GET", "/api/state")).data.email, null, "unsubscribing deletes the address");
+  for (const x of [a, b, c]) assert.equal((await x.call("DELETE", "/api/watches?id=2271-12440")).data.watches.length, 0);
   assert.equal((await a.call("GET", "/api/stats")).data.watchingNow, 0);
 });

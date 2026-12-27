@@ -2,68 +2,128 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Seat Scout: free ASU class seat alerts</title>
+<title>Seat Scout — ASU Class Availability Monitor</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Watch a full ASU class and get a notification when a seat opens. Free, with no account.">
-<meta name="theme-color" content="#aebcff">
+<meta name="theme-color" content="#8c1d40">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 </head>
 <body>
-<header class="hall">
-  <div class="top">
-    <strong class="name">Seat Scout</strong>
-    <span id="pulse" role="status"></span>
+<header>
+  <div class="page bar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="#ffc627" d="M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3z"/><path fill="var(--seat)" d="M3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z"/></svg>
+      <strong>Seat Scout</strong> <span>for ASU students</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/#how">How it works</a>
+      <a href="/#stored">What do we store about you?</a>
+    </nav>
+    <button type="button" id="theme">Dark mode</button>
   </div>
-  <div class="pitch">
-    <h1>Class full? We'll ping you when it isn't.</h1>
-    <form id="find" autocomplete="off">
-      <label for="q">Which ASU class do you need?</label>
-      <div class="field">
-        <input id="q" name="q" placeholder="CSE 110 or 12440" maxlength="12" autocapitalize="characters" spellcheck="false" required>
-        <select id="term" aria-label="Term"></select>
-        <button id="go">Find class</button>
-      </div>
-    </form>
-  </div>
-  <svg id="seats" aria-hidden="true" preserveAspectRatio="xMidYMax slice"></svg>
 </header>
 
-<main>
-  <p id="notice" role="alert" hidden></p>
+<main class="page">
+  <div class="intro">
+    <h1>Get notified when an ASU class opens.</h1>
+    <p>Enter an ASU class and we'll watch for an available seat.</p>
+  </div>
 
-  <section id="setup" hidden>
-    <h2 id="setup-title"></h2>
-    <p id="setup-text"></p>
-    <ol id="setup-steps"></ol>
-    <button id="setup-go" hidden>Turn on notifications</button>
-  </section>
+  <form id="form" class="panel" autocomplete="off" novalidate>
+    <div class="fields">
+      <div class="term">
+        <label for="term">Semester</label>
+        <select id="term" disabled><option>Loading</option></select>
+      </div>
+      <div class="class">
+        <label for="q">Course or class number</label>
+        <input id="q" maxlength="12" autocapitalize="characters" spellcheck="false" aria-describedby="q-hint q-error">
+      </div>
+      <button id="find">Find sections</button>
+      <p id="q-hint" class="hint">A course like CSE 110, or a 5-digit class number like 12440.</p>
+      <p id="q-error" class="error" role="alert" hidden></p>
+    </div>
 
-  <section id="results" hidden aria-live="polite">
-    <div class="head"><h2 id="results-title"></h2><button id="results-close" class="quiet">Close</button></div>
-    <p id="results-note"></p>
-    <ul id="sections" class="rows"></ul>
-  </section>
+    <div id="results" hidden>
+      <div class="head">
+        <h2 id="results-title" tabindex="-1"></h2>
+        <button type="button" id="results-close" class="link">Clear</button>
+      </div>
+      <p id="results-note" class="hint"></p>
+      <table id="sections-table" class="choose">
+        <thead><tr><th><span class="sr">Watch</span></th><th>Class</th><th>Instructor</th><th>Days and location</th><th>Seats</th><th>ASU page</th></tr></thead>
+        <tbody id="sections"></tbody>
+      </table>
+    </div>
 
-  <section id="mine">
-    <div class="head"><h2>Your classes</h2><button id="test" class="quiet" hidden>Send a test alert</button></div>
-    <p id="empty">Nothing here yet. Search for a class and press Watch. Your browser will ask to allow notifications the first time.</p>
-    <ul id="watches" class="rows"></ul>
+    <div class="alerts" id="alerts">
+      <h2>Notification</h2>
+      <div>
+        <p id="alerts-text">Sent by this browser, on this device. No email or account needed.</p>
+        <ol id="alerts-steps" hidden></ol>
+      </div>
+      <button type="button" id="alerts-on" hidden>Turn on</button>
+      <button type="button" id="test" hidden>Send a test alert</button>
+    </div>
+
+    <div class="alerts" id="email-row" hidden>
+      <label for="email">Email <span class="hint">(optional)</span></label>
+      <div>
+        <p id="email-text" hidden></p>
+        <input id="email" type="email" maxlength="254" placeholder="name@asu.edu" aria-describedby="email-hint email-error">
+        <p id="email-hint" class="hint">Get the same alerts by email. We'll send a link to confirm it's yours.</p>
+        <p id="email-error" class="error" role="alert" hidden></p>
+      </div>
+      <button type="button" id="email-go">Add email</button>
+    </div>
+
+    <div class="submit">
+      <button type="button" id="watch" class="primary">Watch this class</button>
+      <p id="message" role="status"></p>
+    </div>
+  </form>
+
+  <section aria-labelledby="mine-title">
+    <div class="head">
+      <h2 id="mine-title" tabindex="-1">Active watches</h2>
+      <p id="pulse" class="hint"></p>
+    </div>
+    <div class="panel flush">
+      <p id="empty">Loading your watches.</p>
+      <table id="mine" class="mine" hidden>
+        <thead><tr><th>Course</th><th>Section</th><th>Status</th><th>Last checked</th><th>Action</th></tr></thead>
+        <tbody id="watches"></tbody>
+      </table>
+    </div>
   </section>
 
   <section id="how">
-    <h2>Good to know</h2>
-    <details><summary>How often does it check?</summary><p>About every 30 seconds, day and night, using the live seat counts in ASU's public class search. You can close this page.</p></details>
-    <details><summary>When will I get a ping?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. Tap the notification to go to the class on ASU's site.</p></details>
-    <details><summary>Does it save me the seat?</summary><p>No. You still register yourself, and someone else may get there first. If some of the seats are reserved, the ping says so.</p></details>
-    <details><summary>Phone or laptop?</summary><p>Phone, if you can. A laptop only shows notifications while it's awake with the browser running.</p></details>
-    <details><summary>When does it stop?</summary><p>When registration for the class ends, or when you press Stop.</p></details>
-    <details><summary>What do you know about me?</summary><p>No name, email, phone number or ASU login. We keep a random ID, your browser's notification address and the classes you picked. Visits are only counted, never tied to a person.</p></details>
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><strong>Enter your ASU class.</strong> Search by course and pick your section, or type its class number.</li>
+      <li><strong>Seat Scout checks for openings.</strong> It reads ASU's public class search about every 30 seconds, even after you close this page.</li>
+      <li><strong>Get notified when a seat becomes available.</strong> You hear once each time a full class opens. We don't hold the seat, so register at ASU right away.</li>
+    </ol>
+    <p class="hint">Phones are the most reliable. A laptop shows notifications only while it's awake with the browser running.</p>
   </section>
-  <footer>Seat Scout is a student project. It is not run or endorsed by Arizona State University.</footer>
+
+  <section id="stored">
+    <h2>What do we store about you?</h2>
+    <p>As little as we can. You never need an account, and we don't ask for your name or ASU login. We store:</p>
+    <ul>
+      <li>A random ID for this browser, and the classes you're watching.</li>
+      <li>Your browser's notification address, if you turn notifications on.</li>
+      <li id="stored-email" hidden>Your email address, only if you add one. We use it only for alerts, which are sent through an email service called Brevo, and delete it when you remove it. After 30 days, we also delete it as soon as you have no classes on your list.</li>
+      <li>Total counts, such as how many people visited. They aren't tied to you.</li>
+    </ul>
+    <p>Press Stop to delete a class from your list. We delete it ourselves when registration for that class ends.</p>
+  </section>
 </main>
+<footer><p class="page">Seat Scout is an independent student project and is not affiliated with Arizona State University.</p></footer>
 <script src="/app.js" type="module"></script>
 </body>
 </html>

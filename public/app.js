@@ -31,22 +31,35 @@ async function api(method, path, body) {
   return data;
 }
 
-function say(message) {
-  $("notice").textContent = message ?? "";
-  $("notice").hidden = !message;
-  if (message) $("notice").scrollIntoView({ block: "nearest" });
+/** The line beside the Watch button. */
+function say(text = "", bad = false) {
+  $("message").textContent = text;
+  $("message").classList.toggle("bad", bad);
+}
+
+/** The line under the class field. */
+function fieldError(text = "") {
+  $("q-error").textContent = text;
+  $("q-error").hidden = !text;
+  $("q-hint").hidden = Boolean(text);
+  $("q").setAttribute("aria-invalid", String(Boolean(text)));
+  if (text) $("q").focus();
 }
 
 /** Runs an action from a button: one at a time, with any failure shown to the person. */
-async function busy(button, work) {
+async function busy(button, label, work, fail = (m) => say(m, true)) {
+  const before = button.textContent;
   button.disabled = true;
+  button.textContent = label;
   say();
+  fieldError();
   try {
     await work();
   } catch (e) {
-    say(e.message);
+    fail(e.message);
   } finally {
     button.disabled = false;
+    if (button.textContent === label) button.textContent = before;
   }
 }
 
@@ -57,8 +70,10 @@ const installed = matchMedia("(display-mode: standalone)").matches || navigator.
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 let config = null;
-let state = { watches: [], alertsOn: false };
+let state = { watches: [], alertsOn: false, email: null };
+let loaded = false;
 let found = null;
+const picked = new Set();
 let clockSkew = 0;
 
 function keyBytes(s) {
@@ -94,180 +109,262 @@ async function connectPush() {
 /** Must be the first thing a click does: browsers only show the question right after a tap. */
 async function allowPush() {
   if (!canPush) {
-    showSetup();
-    throw new Error(isApple ? "Add Seat Scout to your Home Screen first. Here's how." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
+    drawAlerts();
+    throw new Error(isApple ? "Add Seat Scout to your Home Screen first. The steps are above." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
   }
   const answer = await Notification.requestPermission();
   if (answer !== "granted") {
-    showSetup();
+    drawAlerts();
     throw new Error("Seat Scout can't alert you until notifications are allowed.");
   }
   await connectPush();
-  showSetup();
+  drawAlerts();
 }
 
-function showSetup() {
-  let title = "";
-  let text = "";
+/** The Notification row of the form: what will happen, or what the person has to fix first. */
+function drawAlerts() {
+  let text = "Sent by this browser, on this device. No email or account needed.";
   let steps = [];
-  let button = false;
+  let warn = true;
+  let turnOn = false;
+  const byEmail = state.email?.confirmed;
   if (isApple && !installed) {
-    title = "On iPhone and iPad, add this to your Home Screen first";
-    text = "Apple allows website notifications only from the Home Screen. It takes about ten seconds.";
-    steps = ["Tap the Share button in Safari.", "Tap Add to Home Screen, then Add.", "Open Seat Scout from the new icon and add your classes there."];
+    text = "On iPhone and iPad, Apple allows notifications only from the Home Screen:";
+    steps = ["Tap the Share button in Safari.", "Tap Add to Home Screen, then Add.", "Open Seat Scout from its new icon and add your classes there."];
   } else if (!canPush) {
-    title = "This browser can't receive notifications";
-    text = "Open this page in Chrome, Edge, Firefox or Safari. If you came from another app, use its Open in browser option.";
+    text = "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari. If you came from another app, use its option to open the page in your browser.";
   } else if (Notification.permission === "denied") {
-    title = "Notifications are blocked";
-    text = "Open the site settings next to the address bar, or your phone's notification settings, and allow notifications for Seat Scout. Then reload this page.";
-  } else if (state.watches.length && !state.alertsOn) {
-    title = "Notifications are off, so you won't hear about open seats";
-    button = true;
+    text = "Notifications are blocked. Allow them for Seat Scout in the site settings next to the address bar, or in your phone's notification settings. Then reload this page.";
+  } else if (state.alertsOn) {
+    text = "On for this device.";
+    warn = false;
+  } else if (state.watches.length) {
+    text = "Off for this device, so you won't hear about open seats.";
+    turnOn = true;
+  } else {
+    text += " Your browser will ask for permission the first time.";
+    warn = false;
   }
-  $("setup").hidden = !title;
-  $("setup-title").textContent = title;
-  $("setup-text").textContent = text;
-  $("setup-steps").replaceChildren(...steps.map((s) => el("li", {}, s)));
-  $("setup-steps").hidden = !steps.length;
-  $("setup-go").hidden = !button;
+  if (warn && byEmail) {
+    text = `Off for this device. Alerts go to your email instead. ${steps.length ? "To get notifications here too:" : ""}`;
+    warn = false;
+  } else if (warn && config?.email) {
+    text += steps.length ? "" : " You can also use email instead.";
+  }
+  $("alerts").classList.toggle("warn", warn);
+  $("alerts-text").textContent = text;
+  $("alerts-steps").replaceChildren(...steps.map((s) => el("li", {}, s)));
+  $("alerts-steps").hidden = !steps.length;
+  $("alerts-on").hidden = !turnOn;
+  $("test").hidden = !state.alertsOn;
+  drawEmail();
+}
+
+function drawEmail() {
+  const { email } = state;
+  $("email-row").hidden = $("stored-email").hidden = !config?.email;
+  $("email").hidden = $("email-hint").hidden = Boolean(email);
+  $("email-text").hidden = !email;
+  $("email-text").textContent = !email ? ""
+    : email.confirmed ? `Alerts go to ${email.address}.`
+    : `Check ${email.address} for a link to confirm it, including the spam folder. No alerts go there until you do.`;
+  $("email-go").textContent = email ? "Remove" : "Add email";
+}
+
+function emailError(text = "") {
+  $("email-error").textContent = text;
+  $("email-error").hidden = !text;
+  $("email").setAttribute("aria-invalid", String(Boolean(text)));
 }
 
 // ---- Drawing ----
 
 const idOf = (s) => `${s.term}-${s.nbr}`;
 const termName = (value) => config?.terms.find((t) => t.value === value)?.label ?? "";
+const now = () => Date.now() + clockSkew;
 
 function ago(ms) {
-  const s = Math.max(0, Math.round((Date.now() + clockSkew - ms) / 1000));
-  if (s < 90) return `${s} seconds ago`;
+  const s = Math.max(0, Math.round((now() - ms) / 1000));
+  if (s < 90) return `${s} sec ago`;
   const m = Math.round(s / 60);
-  return m < 90 ? `${m} minutes ago` : `${Math.round(m / 60)} hours ago`;
+  return m < 90 ? `${m} min ago` : `${Math.round(m / 60)} hr ago`;
 }
 
-function row(s, flags, ...actions) {
-  return el("li", { className: s.open ? "isopen" : "" },
-    el("div", { className: "count" }, el("b", {}, s.open ? String(s.open) : "Full"), el("span", {}, s.open ? `of ${s.cap}` : `${s.cap} seats`)),
-    el("div", { className: "what" },
-      el("b", {}, `${s.course} ${s.title}`),
-      el("p", {}, [`Class ${s.nbr}`, [s.kind, s.instructor].filter(Boolean).join(" with ")].filter(Boolean).join(", ")),
-      ...[s.when, s.where, s.dates].filter(Boolean).map((line) => el("p", {}, line)),
-      ...flags.filter(Boolean).map((f) => el("p", { className: "flag" }, f))),
-    el("div", { className: "act" }, ...actions));
+const small = (text) => (text ? el("small", {}, text) : "");
+const flag = (text) => (text ? el("span", { className: "flag" }, text) : "");
+const status = (kind, text) => el("span", { className: `status ${kind}` }, text);
+
+/** ASU's own class search page for one section. */
+function asuPage(s) {
+  const link = el("a", { href: s.link, target: "_blank", rel: "noopener" }, "View at ASU");
+  link.setAttribute("aria-label", `View ${s.course}, class ${s.nbr} at ASU`);
+  return link;
 }
 
-function reservedNote(s) {
-  return s.open && s.reserved ? "Some of these seats are reserved for certain students" : "";
+function seats(s) {
+  if (s.cancelled) return status("full", "Cancelled");
+  return s.open ? status("open", `${s.open} of ${s.cap} open`) : status("full", "Full");
 }
 
 function drawFound() {
   $("results").hidden = !found;
+  $("form").classList.toggle("picking", Boolean(found?.sections.length));
+  drawWatchButton();
   if (!found) return;
   const { sections, total, term, q } = found;
   const watched = new Set(state.watches.map((w) => w.id));
-  $("results-title").textContent = sections.length ? `${q}, ${termName(term)}` : `Nothing found for ${q}`;
-  $("results-note").textContent = !sections.length
-    ? `ASU lists no such class for ${termName(term)}. Check the number and the term.`
-    : total > sections.length
-      ? `Showing ${sections.length} of ${total} sections. If yours is missing, search for its 5-digit class number.`
-      : sections.some((s) => s.kind === "Laboratory" || s.kind === "Recitation")
-        ? "If the course has a lab or recitation, watch the one you need as well as the lecture."
-        : "";
+  const title = sections[0]?.title ?? "";
+  $("sections-table").hidden = !sections.length;
+  $("results-title").textContent = sections.length ? `${sections[0].course} ${title}` : `No results for ${q}`;
+  const notes = [];
+  if (!sections.length) notes.push(`ASU lists no such class for ${termName(term)}. Check the number and the semester.`);
+  if (total > sections.length) notes.push(`Showing ${sections.length} of ${total} sections. If yours is missing, search for its 5-digit class number.`);
+  if (sections.length > 1) notes.push("Select every section you'd take.");
+  if (sections.some((s) => s.kind === "Laboratory" || s.kind === "Recitation")) notes.push("If the course has a lab or recitation, select the one you need too.");
+  $("results-note").textContent = notes.join(" ");
   $("sections").replaceChildren(...sections.map((s) => {
-    const over = s.closesAt !== null && s.closesAt < Date.now() + clockSkew;
-    const on = watched.has(idOf(s));
-    const label = s.cancelled ? "Cancelled" : over ? "Registration ended" : on ? "Watching" : "Watch";
-    const button = el("button", { disabled: s.cancelled || over || on }, label);
-    button.setAttribute("aria-label", `${label} ${s.course}, class ${s.nbr}`);
-    button.addEventListener("click", () => busy(button, async () => {
-      await allowPush();
-      setState(await api("POST", "/api/watches", { term: s.term, nbr: s.nbr }));
-    }).then(drawFound));
-    return row(s, [reservedNote(s)], button);
+    const id = idOf(s);
+    const on = watched.has(id);
+    const over = s.closesAt !== null && s.closesAt < now();
+    const off = s.cancelled || over || on;
+    if (off) picked.delete(id);
+    const box = el("input", { type: "checkbox", id: `pick-${id}`, disabled: off, checked: on || picked.has(id) });
+    box.setAttribute("aria-label", `${s.course}, class ${s.nbr}`);
+    const line = el("tr", { className: off ? "off" : picked.has(id) ? "can on" : "can" },
+      el("td", {}, box),
+      el("td", {}, el("strong", {}, s.nbr), small(s.kind), small(s.title !== title ? s.title : "")),
+      el("td", {}, s.instructor),
+      el("td", {}, s.when || s.where, small(s.when ? s.where : ""), small(s.dates)),
+      el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), small(s.open && s.reserved ? "Some reserved" : "")),
+      el("td", {}, asuPage(s)));
+    if (!off) {
+      box.addEventListener("change", () => {
+        picked[box.checked ? "add" : "delete"](id);
+        line.classList.toggle("on", box.checked);
+        say();
+        drawWatchButton();
+      });
+      line.addEventListener("click", (e) => { if (e.target !== box && !e.target.closest("a")) box.click(); });
+    }
+    return line;
   }));
+}
+
+function drawWatchButton() {
+  $("watch").textContent = picked.size > 1 ? `Watch these ${picked.size} classes` : "Watch this class";
 }
 
 function drawWatches() {
   $("empty").hidden = state.watches.length > 0;
-  $("test").hidden = !state.alertsOn;
+  $("empty").textContent = "No active watches. Classes you watch will be listed here with their current status.";
+  $("mine").hidden = !state.watches.length;
   $("watches").replaceChildren(...state.watches.map((w) => {
-    const link = el("a", { href: w.link, target: "_blank", rel: "noopener" }, "Open at ASU");
-    const stop = el("button", { className: "quiet" }, "Stop");
+    const stop = el("button", { type: "button" }, "Stop");
     stop.setAttribute("aria-label", `Stop watching ${w.course}, class ${w.nbr}`);
-    stop.addEventListener("click", () => busy(stop, async () => {
+    stop.addEventListener("click", () => busy(stop, "Stopping", async () => {
       setState(await api("DELETE", `/api/watches?id=${encodeURIComponent(w.id)}`));
+      say(`Stopped watching ${w.course}, class ${w.nbr}.`);
       drawFound();
+      $("mine-title").focus();
     }));
-    return row(w, [
-      w.unlisted ? "ASU no longer lists this class. Check that it wasn't cancelled." : "",
-      w.cancelled ? "ASU has cancelled this class." : "",
-      reservedNote(w),
-      w.open && !w.cancelled ? "Open now. You'll be alerted if it fills and opens again." : "",
-    ], link, stop);
+    const checked = el("td", { className: "ago" });
+    checked.dataset.at = w.checkedAt ?? "";
+    return el("tr", {},
+      el("td", {}, el("strong", {}, w.course), small(w.title)),
+      el("td", {}, [`Class ${w.nbr}`, w.kind].filter(Boolean).join(", "),
+        small([w.when || w.where, w.instructor].filter(Boolean).join(", ")),
+        small(termName(w.term)),
+        flag(w.unlisted ? "ASU no longer lists this class. Check that it wasn't cancelled." : ""),
+        flag(w.open && !w.cancelled ? "Open now. You'll be notified if it fills and reopens." : ""),
+        small(w.open && w.reserved ? "Some of these seats are reserved for certain students." : "")),
+      el("td", {}, w.checkedAt === null ? status("wait", "Checking") : seats(w)),
+      checked,
+      el("td", {}, el("div", { className: "act" }, asuPage(w), stop)));
   }));
+  drawTimes();
 }
 
-function drawPulse() {
-  $("pulse").textContent = !state.watches.length ? "Free, no sign-up"
-    : state.asuDown ? "ASU's class search is down. Still trying."
-    : state.lastGoodCheck ? `Checked ASU ${ago(state.lastGoodCheck)}`
-    : "Checking ASU";
+function drawTimes() {
+  for (const cell of $("watches").querySelectorAll(".ago")) {
+    cell.textContent = cell.dataset.at ? ago(Number(cell.dataset.at)) : "not yet";
+  }
+  $("pulse").textContent = !state.watches.length ? "" : state.asuDown ? "ASU's class search isn't responding. Still trying." : "";
 }
 
 function setState(next) {
   state = next;
+  loaded = true;
   clockSkew = next.now - Date.now();
   drawWatches();
-  drawPulse();
-  showSetup();
-}
-
-/** A lecture hall seen from the back, with one free seat. */
-function drawSeats() {
-  const hair = ["#2b1b17", "#5b3420", "#15121f", "#8a5a2b", "#d9a441", "#3a2420", "#b5482a"];
-  const skin = ["#8d5a3b", "#c98f66", "#e9b993", "#6b4028", "#f2cfae"];
-  const shirt = ["#ff5a36", "#ffb02e", "#ff8fc0", "#17a398", "#ffffff", "#6b3fe0", "#2f6bff"];
-  const pick = (list, r, i) => list[(i * 5 + r * 3 + ((i * i) % 7)) % list.length];
-  let out = "";
-  [[70, 92, "#5a55c9"], [160, 118, "#463fb0"], [282, 150, "#342c91"]].forEach(([y, w, chair], r) => {
-    for (let i = 0; i * w < 760 + w; i++) {
-      const cx = i * w - (r % 2 ? w / 2 : 0) + w / 2;
-      const free = r === 1 && i === 4;
-      if (!free) {
-        const x = cx + (((i * 3 + r) % 3) - 1) * w * 0.05;
-        const long = (i + r) % 3 === 0;
-        out += `<rect x="${x - w * 0.33}" y="${y}" width="${w * 0.66}" height="${w * 0.6}" rx="${w * 0.2}" fill="${pick(shirt, r, i)}"/>
-          <rect x="${x - w * 0.08}" y="${y - w * 0.12}" width="${w * 0.16}" height="${w * 0.2}" fill="${pick(skin, r, i)}"/>
-          <circle cx="${x - w * 0.2}" cy="${y - w * 0.2}" r="${w * 0.05}" fill="${pick(skin, r, i)}"/><circle cx="${x + w * 0.2}" cy="${y - w * 0.2}" r="${w * 0.05}" fill="${pick(skin, r, i)}"/>
-          <rect x="${x - w * 0.2}" y="${y - w * 0.43}" width="${w * 0.4}" height="${w * (long ? 0.58 : 0.38)}" rx="${w * 0.19}" fill="${pick(hair, r, i)}"/>`;
-      }
-      out += `<rect x="${cx - w * 0.44}" y="${y + w * (free ? 0.02 : 0.2)}" width="${w * 0.88}" height="${w * 1.2}" rx="${w * 0.16}" fill="${free ? "#c8f53c" : chair}"/>`;
-    }
-  });
-  $("seats").setAttribute("viewBox", "0 20 760 330");
-  $("seats").innerHTML = out;
+  drawAlerts();
 }
 
 // ---- Starting up ----
 
-$("find").addEventListener("submit", (e) => {
+const isClassNumber = (text) => /^\d{5}$/.test(text);
+
+async function findSections() {
+  if (!config) await loadConfig();
+  const term = $("term").value;
+  const q = $("q").value.trim().toUpperCase();
+  stored.set("term", term);
+  const result = await api("GET", `/api/search?${new URLSearchParams({ term, q })}`);
+  picked.clear();
+  found = { ...result, term, q };
+  // One match is what they were looking for, so select it.
+  if (result.sections.length === 1) picked.add(idOf(result.sections[0]));
+  drawFound();
+  $("results-title").focus({ preventScroll: true });
+}
+
+$("form").addEventListener("submit", (e) => {
   e.preventDefault();
-  busy($("go"), async () => {
-    if (!config) await loadConfig();
-    const term = $("term").value;
-    const q = $("q").value.trim().toUpperCase();
-    stored.set("term", term);
-    found = { ...(await api("GET", `/api/search?${new URLSearchParams({ term, q })}`)), term, q };
-    drawFound();
-    $("results").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  });
+  busy($("find"), "Searching", findSections, fieldError);
 });
-$("results-close").addEventListener("click", () => { found = null; drawFound(); });
-$("setup-go").addEventListener("click", () => busy($("setup-go"), async () => { await allowPush(); await refresh(); }));
-$("test").addEventListener("click", () => busy($("test"), async () => {
+
+$("watch").addEventListener("click", () => {
+  const typed = $("q").value.trim();
+  // A typed class number can be watched straight away, without searching first.
+  const direct = !picked.size && isClassNumber(typed) && (!found || found.q !== typed);
+  if (!picked.size && !direct) {
+    if (found?.sections.length) return say("Select a section above first.", true);
+    if (!typed) return fieldError("Enter a course or a 5-digit class number.");
+    return void busy($("find"), "Searching", async () => {
+      await findSections();
+      if (found.sections.length) say("Now select your section above.");
+    }, fieldError);
+  }
+  const wanted = direct ? [{ term: $("term").value, nbr: typed }] : found.sections.filter((s) => picked.has(idOf(s)));
+  busy($("watch"), "Adding", async () => {
+    // Someone with a confirmed email can go on without browser notifications.
+    await allowPush().catch((e) => { if (!state.email?.confirmed) throw e; });
+    try {
+      for (const { term, nbr } of wanted) {
+        setState(await api("POST", "/api/watches", { term, nbr }));
+        picked.delete(`${term}-${nbr}`);
+      }
+    } finally {
+      if (found) drawFound();
+    }
+    say(wanted.length > 1 ? `Watching ${wanted.length} classes. We'll notify you when a seat opens.` : `Watching class ${wanted[0].nbr}. We'll notify you when a seat opens.`);
+  }).then(drawWatchButton);
+});
+
+$("q").addEventListener("input", () => { fieldError(); say(); });
+$("results-close").addEventListener("click", () => { found = null; picked.clear(); say(); drawFound(); $("q").focus(); });
+$("alerts-on").addEventListener("click", () => busy($("alerts-on"), "Turning on", async () => { await allowPush(); await refresh(); }));
+$("email-go").addEventListener("click", () => busy($("email-go"), state.email ? "Removing" : "Sending", async () => {
+  emailError();
+  if (state.email) return setState(await api("DELETE", "/api/email"));
+  if (!$("email").value.trim()) throw new Error("Enter your email address.");
+  setState(await api("PUT", "/api/email", { address: $("email").value }));
+  $("email").value = "";
+}, emailError));
+$("email").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("email-go").click(); } });
+$("email").addEventListener("input", () => emailError());
+$("test").addEventListener("click", () => busy($("test"), "Sending", async () => {
   await api("POST", "/api/test");
-  $("test").textContent = "Test alert sent";
-  setTimeout(() => ($("test").textContent = "Send a test alert"), 5000);
+  say("Test alert sent. It should arrive in a few seconds.");
 }));
 
 async function refresh() {
@@ -277,6 +374,7 @@ async function refresh() {
 async function loadConfig() {
   config = await api("GET", "/api/config");
   const last = stored.get("term");
+  $("term").disabled = false;
   $("term").replaceChildren(...config.terms.map((t) => el("option", { value: t.value, selected: t.value === last }, t.label)));
 }
 
@@ -290,18 +388,16 @@ function countVisit() {
   api("POST", "/api/visit", { first: last === null }).catch(() => {});
 }
 
-drawSeats();
 countVisit();
-drawPulse();
-showSetup();
+drawAlerts();
 try {
   await loadConfig();
   // Push addresses can change without notice, so confirm this one on every visit.
   if (canPush && Notification.permission === "granted") await connectPush().catch(() => {});
-  await refresh();
 } catch (e) {
-  say(e.message);
+  say(e.message, true);
 }
-setInterval(() => { if (!document.hidden && state.watches.length) refresh().catch(() => {}); }, 30_000);
-setInterval(drawPulse, 1000);
+await refresh().catch((e) => { if (!loaded) $("empty").textContent = e.message; });
+setInterval(() => { if (!document.hidden && (state.watches.length || state.email)) refresh().catch(() => {}); }, 30_000);
+setInterval(drawTimes, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh().catch(() => {}); });

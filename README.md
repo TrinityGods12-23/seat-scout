@@ -5,6 +5,8 @@ Watches full ASU classes and sends a browser notification when a seat opens. Fre
 - **Site:** plain HTML, CSS and JavaScript in `public/`. No build step.
 - **Watcher:** one Cloudflare Worker with one Durable Object (`src/watcher.ts`). It wakes every 15 seconds while anyone is watching a class, and sleeps otherwise.
 - **Alerts:** standard Web Push (`src/push.ts`). The signing key is created on first run, so there are no secrets to set up.
+- **Email (optional):** hidden until two secrets exist on the Worker: `BREVO_API_KEY` and `MAIL_FROM`, a sender address
+  verified with Brevo (`src/mail.ts`). An address gets alerts only after its owner confirms it, and every email has an unsubscribe link.
 - **Numbers:** `/stats` shows visitors, students, classes watched, openings and alerts. Only totals are stored.
 
 ## Run it
@@ -22,6 +24,8 @@ npm run deploy      # needs a free Cloudflare account
 Sized for Cloudflare's free plan. Up to 60 different classes are checked every 30 seconds. Beyond that the
 wait grows evenly: 120 classes take a minute, 600 take five. Any number of students can watch the same class.
 A burst of alerts goes out at about 13 every 15 seconds.
+
+Emails stop at 290 a day, because Brevo's free plan allows 300. Past that, browser notifications still go out.
 
 Seat counts come from the endpoint behind ASU's public class search page. It is undocumented, so ASU can
 change or block it. If that happens the site says ASU is down and sends no false alerts.

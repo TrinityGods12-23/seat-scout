@@ -79,7 +79,7 @@ const installed = matchMedia("(display-mode: standalone)").matches || navigator.
 // An app installed from Samsung Internet never shows the notification question, and the request never finishes.
 const samsung = /SamsungBrowser/.test(navigator.userAgent);
 const samsungApp = installed && samsung;
-const samsungHelp = "If you installed Seat Scout from Samsung Internet before, remove that app first, because it stops alerts here too. Then tap the three lines at the bottom right, Settings, and allow this site under Notifications, which may be inside Sites and downloads. Then come back here.";
+const samsungHelp = "If you installed Seat Scout from Samsung Internet before, remove that app first, because it stops alerts here too. Then tap the three dots in the bottom right-hand corner, Settings, and allow this site under Notifications, which may be inside Sites and downloads. Then come back here.";
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 let config = null;

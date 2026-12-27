@@ -365,7 +365,7 @@ export class Watcher extends DurableObject<Env> {
   private async addEmail(device: string, value: unknown) {
     if (!mailReady(this.env)) throw new HttpError(404, "Email alerts aren't available.");
     const address = cleanEmail(value);
-    if (!address) throw new HttpError(400, "Enter a full email address, like you@gmail.com.");
+    if (!address) throw new HttpError(400, "Enter a full email address.");
     const saved = this.savedEmail(device);
     if (saved?.confirmed && saved.address === address) return;
     if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY || this.today("email") >= EMAILS_PER_DAY) {

@@ -67,7 +67,7 @@
         <ol id="alerts-steps" hidden></ol>
       </div>
       <button type="button" id="alerts-on" hidden>Turn on</button>
-      <button type="button" id="test" hidden>Send a test alert</button>
+      <button type="button" id="test" hidden>Test notification</button>
     </div>
 
     <div class="alerts" id="email-row" hidden>
@@ -79,7 +79,10 @@
         <p id="email-error" class="error" role="alert" hidden></p>
       </div>
       <div class="acts">
-        <button type="button" id="email-test" hidden>Send a test email</button>
+        <div id="email-test-box" hidden>
+          <button type="button" id="email-test" aria-describedby="email-limit">Test email</button>
+          <p id="email-limit" class="hint">Limit: 1 test email a day</p>
+        </div>
         <button type="button" id="email-go">Add email</button>
       </div>
     </div>

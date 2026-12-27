@@ -32,7 +32,8 @@ const MAX_CLASSES = 1500;
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
 const CONFIRMATIONS_PER_DAY = 80;
-const TEST_EMAILS_PER_DAY = 2;
+/** The page says this number too. */
+const TEST_EMAILS_PER_DAY = 1;
 /** An alert older than this is dropped: the seat is most likely gone. */
 const ALERT_LIFE_MS = 15 * 60_000;
 const DEAD_DEVICE_MS = 30 * 86_400_000;
@@ -602,7 +603,7 @@ export class Watcher extends DurableObject<Env> {
           )
           .one().n;
         if (used > TEST_EMAILS_PER_DAY) {
-          throw new HttpError(429, `You can send ${TEST_EMAILS_PER_DAY} test emails a day. Real alerts aren't affected.`);
+          throw new HttpError(429, "You've used today's test email. You can send another tomorrow. Real alerts aren't affected.");
         }
         this.count("confirmation");
         const title = "Test: CSE 110 has 2 seats open";

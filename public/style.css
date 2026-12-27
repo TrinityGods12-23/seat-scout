@@ -30,6 +30,7 @@ button.link{border:0;background:none;padding:0 4px;color:var(--accent);text-deco
 input,select{font:inherit;width:100%;height:44px;padding:0 12px;border:1px solid var(--field);border-radius:6px;background-color:var(--panel);color:var(--ink)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+::placeholder{color:var(--soft);opacity:1}
 input[aria-invalid=true]{border-color:var(--bad)}
 input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--edge);display:block}
 
@@ -113,8 +114,11 @@ td .flag{display:block;font-size:15px;font-weight:600}
 .steps li{padding-left:4px}
 .steps li::marker{font-weight:700;color:var(--accent)}
 .steps strong{display:block}
-#stored ul{margin:0;padding-left:22px;display:grid;gap:4px}
-#stored p,#stored li{max-width:76ch}
+#faq{gap:0}#faq h2{margin-bottom:2px}
+#faq h3{margin:14px 0 2px;font-size:16px;color:var(--soft)}
+#faq details{border-bottom:1px solid var(--line)}
+#faq ul{margin:0;padding:0 0 14px 38px;display:grid;gap:4px;max-width:76ch}
+#faq p:has(+ul){padding-bottom:6px}
 summary{cursor:pointer;padding:10px 0;font-weight:600}
 summary:hover{color:var(--accent)}
 details p{padding:0 0 14px 18px;max-width:72ch}

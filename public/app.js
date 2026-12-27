@@ -181,7 +181,7 @@ function drawAlerts() {
 
 function drawEmail() {
   const { email } = state;
-  $("email-row").hidden = $("stored-email").hidden = !config?.email;
+  for (const id of ["email-row", "stored-email", "faq-email", "faq-email-use"]) $(id).hidden = !config?.email;
   $("email").hidden = $("email-hint").hidden = Boolean(email);
   $("email-text").hidden = !email;
   $("email-text").textContent = !email ? ""

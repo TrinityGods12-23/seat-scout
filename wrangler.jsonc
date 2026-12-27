@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "seat-scout",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" },
+  "durable_objects": { "bindings": [{ "name": "WATCHER", "class_name": "Watcher" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Watcher"] }],
+  // Safety net only. The watcher schedules itself; this restarts it if that ever stops.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "ASU_API": "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search"
+  },
+  "observability": { "enabled": true }
+}

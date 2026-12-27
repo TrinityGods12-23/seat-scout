@@ -1,0 +1,555 @@
+import { DurableObject } from "cloudflare:workers";
+import { AsuError, asuLink, openTerms, parseQuery, readSection, search, type Section, type Term } from "./asu.ts";
+import { createVapidKeys, send, validSubscription, vapidHeader, type Subscription, type VapidKeys } from "./push.ts";
+
+export interface Env {
+  WATCHER: DurableObjectNamespace<Watcher>;
+  ASU_API: string;
+  /** Set only by the end-to-end test, so it can stand in for a push service. */
+  DEV_PUSH_ORIGIN?: string;
+  /** Also only for that test: runs the clock this many times faster. */
+  DEV_SPEED?: string;
+}
+
+// One object holds everything: who watches what, the last seat counts, and the clock.
+//
+// The sizes below fit Cloudflare's free plan, which allows 50 outgoing requests per
+// run and 100,000 stored rows per day. Seat counts are therefore kept in memory and
+// written only when they change.
+const TICK_MS = 15_000;
+const CHECK_EVERY_TICKS = 2;
+const CHECKS_PER_TICK = 30;
+const RECHECKS_PER_TICK = 6;
+const PUSHES_PER_TICK = 13;
+const PARALLEL = 5;
+const MAX_BACKOFF_MS = 5 * 60_000;
+const MAX_WATCHES = 10;
+const MAX_CLASSES = 1500;
+/** An alert older than this is dropped: the seat is most likely gone. */
+const ALERT_LIFE_MS = 15 * 60_000;
+const DEAD_DEVICE_MS = 30 * 86_400_000;
+
+interface Tracked {
+  section: Section;
+  checkedAt: number;
+  /** Checks in a row in which ASU did not list this section. */
+  missing: number;
+}
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * visitor: a browser's first visit ever. visit: its first visit that day.
+ * student: a browser that started watching something. watch: one class added to one list.
+ * opening: a class seen going from full to open. alert: one notification accepted for delivery.
+ */
+type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert";
+
+/** Arizona stays on UTC-7 all year. */
+const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().slice(0, 10);
+
+const keyOf = (term: string, nbr: string) => `${term}-${nbr}`;
+
+async function inParallel<T>(items: T[], work: (item: T) => Promise<void>) {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: PARALLEL }, async () => {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) await work(item);
+    }),
+  );
+}
+
+export class Watcher extends DurableObject<Env> {
+  private sql = this.ctx.storage.sql;
+  private tracked = new Map<string, Tracked>();
+  private vapid!: VapidKeys;
+  private origin = "";
+  private tick = TICK_MS / Number(this.env.DEV_SPEED ?? 1);
+  private failures = 0;
+  private lastGoodCheck = 0;
+  private lastCleanup = 0;
+  private terms: { at: number; list: Term[] } | null = null;
+  private searches = new Map<string, { at: number; result: ReturnType<typeof search> }>();
+  private hits = new Map<string, { since: number; count: number }>();
+  private tokens = new Map<string, { at: number; header: string }>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.sql.exec(`
+        CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS devices (
+          id TEXT PRIMARY KEY, sub TEXT, lost_at INTEGER, counted INTEGER NOT NULL DEFAULT 0
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS counts (
+          day TEXT, name TEXT, n INTEGER NOT NULL, PRIMARY KEY (day, name)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS classes_ever (id TEXT PRIMARY KEY) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS watches (class TEXT, device TEXT, PRIMARY KEY (class, device)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS watches_by_device ON watches (device);
+        CREATE TABLE IF NOT EXISTS classes (id TEXT PRIMARY KEY, section TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS outbox (
+          id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
+          created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+      const saved = this.setting("vapid");
+      this.vapid = saved ? JSON.parse(saved) : await createVapidKeys();
+      if (!saved) this.saveSetting("vapid", JSON.stringify(this.vapid));
+      this.origin = this.setting("origin") ?? "";
+      for (const row of this.sql.exec<{ id: string; section: string }>("SELECT id, section FROM classes")) {
+        this.tracked.set(row.id, { section: JSON.parse(row.section), checkedAt: 0, missing: 0 });
+      }
+    });
+  }
+
+  private setting(name: string): string | undefined {
+    return this.sql.exec<{ value: string }>("SELECT value FROM settings WHERE name = ?", name).toArray()[0]?.value;
+  }
+
+  private saveSetting(name: string, value: string) {
+    this.sql.exec("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", name, value);
+  }
+
+  // ---- The clock ----
+
+  async ensureRunning() {
+    const idle = !this.tracked.size && !this.pendingAlerts(1).length;
+    if (!idle && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 500);
+  }
+
+  async alarm() {
+    const started = Date.now();
+    // Book the next run first, so that a crash below cannot stop the watcher.
+    await this.ctx.storage.setAlarm(started + this.tick);
+    if (started - this.lastCleanup > 3_600_000) this.cleanUp(started);
+
+    const due = [...this.tracked.entries()]
+      .filter(([, t]) => started - t.checkedAt >= this.tick * CHECK_EVERY_TICKS - 1000)
+      .sort((a, b) => a[1].checkedAt - b[1].checkedAt)
+      .slice(0, CHECKS_PER_TICK)
+      .map(([id]) => id);
+
+    let failed = 0;
+    const opened: string[] = [];
+    await inParallel(due, async (id) => {
+      try {
+        const now = await this.read(id);
+        if (now && this.isNewlyOpen(id, now)) opened.push(id);
+        else if (now) this.record(id, now);
+      } catch (e) {
+        failed++;
+        if (failed === 1) console.warn(e instanceof AsuError ? e.message : e);
+      }
+    });
+
+    // ASU's counts sometimes blip, so an opening has to show up twice before anyone is woken.
+    // Openings beyond the limit are left unrecorded, which means the next run sees them again.
+    const confirm = opened.slice(0, RECHECKS_PER_TICK);
+    for (const id of opened.slice(RECHECKS_PER_TICK)) {
+      const t = this.tracked.get(id);
+      if (t) t.checkedAt = 0;
+    }
+    if (confirm.length) await new Promise((r) => setTimeout(r, 1500));
+    await inParallel(confirm, async (id) => {
+      try {
+        const now = await this.read(id);
+        if (!now) return;
+        if (this.isNewlyOpen(id, now)) this.queueAlerts(id, now);
+        this.record(id, now);
+      } catch {
+        const t = this.tracked.get(id);
+        if (t) t.checkedAt = 0;
+      }
+    });
+
+    await this.deliver();
+
+    if (due.length) this.failures = failed * 2 > due.length ? this.failures + 1 : 0;
+    if (!this.tracked.size && !this.pendingAlerts(1).length) await this.ctx.storage.deleteAlarm();
+    else if (this.failures) {
+      const wait = Math.min(this.tick * 2 ** this.failures, MAX_BACKOFF_MS);
+      await this.ctx.storage.setAlarm(Date.now() + wait);
+    }
+  }
+
+  private async read(id: string): Promise<Section | null> {
+    const t = this.tracked.get(id);
+    if (!t) return null;
+    const now = await readSection(this.env.ASU_API, t.section.term, t.section.nbr);
+    t.checkedAt = this.lastGoodCheck = Date.now();
+    t.missing = now ? 0 : t.missing + 1;
+    return now;
+  }
+
+  private isNewlyOpen(id: string, now: Section) {
+    const before = this.tracked.get(id)?.section;
+    return !!before && before.open === 0 && now.open > 0;
+  }
+
+  private record(id: string, now: Section) {
+    const t = this.tracked.get(id);
+    if (!t) return; // The last watcher left while the check was running.
+    const next = JSON.stringify(now);
+    if (JSON.stringify(t.section) !== next) this.sql.exec("UPDATE classes SET section = ? WHERE id = ?", next, id);
+    t.section = now;
+  }
+
+  // ---- Alerts ----
+
+  private queueAlerts(id: string, s: Section) {
+    this.count("opening");
+    const seats = s.open === 1 ? "1 seat" : `${s.open} seats`;
+    const message = JSON.stringify({
+      title: `${s.course} has ${seats} open`,
+      body: [
+        `Class ${s.nbr}`,
+        s.instructor,
+        s.when,
+        s.reserved ? "Some seats are reserved, so check that you qualify" : "",
+      ]
+        .filter(Boolean)
+        .join(", "),
+      url: asuLink(s.term, s.nbr),
+      tag: id,
+    });
+    this.sql.exec(
+      `INSERT INTO outbox (device, message, created)
+       SELECT w.device, ?, ? FROM watches w JOIN devices d ON d.id = w.device
+       WHERE w.class = ? AND d.sub IS NOT NULL`,
+      message,
+      Date.now(),
+      id,
+    );
+  }
+
+  private pendingAlerts(limit: number) {
+    return this.sql
+      .exec<{ id: number; device: string; message: string; tries: number; created: number; sub: string | null }>(
+        `SELECT o.id, o.device, o.message, o.tries, o.created, d.sub
+         FROM outbox o LEFT JOIN devices d ON d.id = o.device ORDER BY o.tries, o.id LIMIT ?`,
+        limit,
+      )
+      .toArray();
+  }
+
+  private async deliver() {
+    await inParallel(this.pendingAlerts(PUSHES_PER_TICK), async (a) => {
+      const stale = Date.now() - a.created > ALERT_LIFE_MS;
+      const result = stale || !a.sub ? "rejected" : await this.push(a.device, JSON.parse(a.sub), a.message);
+      if (result === "retry") this.sql.exec("UPDATE outbox SET tries = tries + 1 WHERE id = ?", a.id);
+      else this.sql.exec("DELETE FROM outbox WHERE id = ?", a.id);
+      if (result === "sent") this.count("alert");
+    });
+  }
+
+  private async push(device: string, sub: Subscription, message: string) {
+    const host = new URL(sub.endpoint).origin;
+    let token = this.tokens.get(host);
+    if (!token || Date.now() - token.at > 6 * 3_600_000) {
+      token = { at: Date.now(), header: await vapidHeader(sub.endpoint, this.origin, this.vapid) };
+      this.tokens.set(host, token);
+    }
+    const result = await send(sub, message, token.header);
+    if (result === "gone") {
+      // Only forget the address that failed; the browser may have sent a newer one meanwhile.
+      this.sql.exec(
+        "UPDATE devices SET sub = NULL, lost_at = ? WHERE id = ? AND sub = ?",
+        Date.now(),
+        device,
+        JSON.stringify(sub),
+      );
+    }
+    return result;
+  }
+
+  // ---- Anonymous totals ----
+
+  private count(name: Count) {
+    this.sql.exec(
+      "INSERT INTO counts (day, name, n) VALUES (?, ?, 1) ON CONFLICT (day, name) DO UPDATE SET n = n + 1",
+      arizonaDay(Date.now()),
+      name,
+    );
+  }
+
+  /** Totals and a day-by-day list. Nothing here can be traced to a person. */
+  private stats() {
+    const one = (query: string, ...args: string[]) =>
+      this.sql.exec<{ n: number | null }>(query, ...args).one().n ?? 0;
+    const total = (name: Count) => one("SELECT SUM(n) AS n FROM counts WHERE name = ?", name);
+    const since = arizonaDay(Date.now() - 29 * 86_400_000);
+    const byDay = new Map(
+      this.sql
+        .exec<{ day: string; n: number }>("SELECT day, n FROM counts WHERE name = 'visit' AND day >= ?", since)
+        .toArray()
+        .map((r) => [r.day, r.n]),
+    );
+    return {
+      since: this.sql.exec<{ day: string | null }>("SELECT MIN(day) AS day FROM counts").one().day,
+      visitors: total("visitor"),
+      students: total("student"),
+      watches: total("watch"),
+      classes: one("SELECT COUNT(*) AS n FROM classes_ever"),
+      openings: total("opening"),
+      alerts: total("alert"),
+      watchingNow: this.tracked.size,
+      days: Array.from({ length: 30 }, (_, i) => {
+        const day = arizonaDay(Date.now() - (29 - i) * 86_400_000);
+        return { day, visitors: byDay.get(day) ?? 0 };
+      }),
+    };
+  }
+
+  // ---- Housekeeping ----
+
+  private cleanUp(now: number) {
+    this.lastCleanup = now;
+    for (const [id, t] of this.tracked) {
+      if (t.section.closesAt !== null && t.section.closesAt < now) {
+        this.sql.exec("DELETE FROM watches WHERE class = ?", id);
+        this.dropIfUnwatched(id);
+      }
+    }
+    const dead = this.sql
+      .exec<{ id: string }>("SELECT id FROM devices WHERE lost_at < ?", now - DEAD_DEVICE_MS)
+      .toArray();
+    for (const { id } of dead) {
+      const classes = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ?", id).toArray();
+      this.sql.exec("DELETE FROM watches WHERE device = ?", id);
+      this.sql.exec("DELETE FROM devices WHERE id = ?", id);
+      for (const c of classes) this.dropIfUnwatched(c.class);
+    }
+  }
+
+  private dropIfUnwatched(id: string) {
+    if (this.sql.exec("SELECT 1 FROM watches WHERE class = ? LIMIT 1", id).toArray().length) return;
+    this.sql.exec("DELETE FROM classes WHERE id = ?", id);
+    this.tracked.delete(id);
+  }
+
+  // ---- HTTP ----
+
+  async fetch(req: Request): Promise<Response> {
+    try {
+      const body = await this.route(req, new URL(req.url));
+      return Response.json(body, { headers: { "Cache-Control": "no-store" } });
+    } catch (e) {
+      if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+      if (e instanceof AsuError) {
+        console.warn(e.message);
+        return Response.json({ error: "ASU's class search isn't responding. Try again in a minute." }, { status: 502 });
+      }
+      console.error(e);
+      return Response.json({ error: "Something went wrong. Try again." }, { status: 500 });
+    }
+  }
+
+  private async route(req: Request, url: URL): Promise<unknown> {
+    if (url.origin !== this.origin && url.protocol === "https:") {
+      this.origin = url.origin;
+      this.saveSetting("origin", url.origin);
+      this.tokens.clear();
+    }
+    const route = `${req.method} ${url.pathname}`;
+    const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+
+    switch (route) {
+      case "GET /api/config":
+        return { pushKey: this.vapid.publicKey, terms: await this.getTerms(), maxWatches: MAX_WATCHES };
+
+      case "GET /api/stats":
+        return this.stats();
+
+      case "POST /api/visit": {
+        // The browser remembers whether it has been here before, so no visitor is stored.
+        this.limit(`visit ${ip}`, 20);
+        if (/bot|crawl|spider|headless|preview|lighthouse/i.test(req.headers.get("User-Agent") ?? "bot")) return { ok: true };
+        const { first } = await this.json(req);
+        this.count("visit");
+        if (first === true) this.count("visitor");
+        return { ok: true };
+      }
+
+      case "GET /api/search":
+        this.limit(ip, 40);
+        return this.search(url.searchParams.get("term") ?? "", url.searchParams.get("q") ?? "");
+
+      case "GET /api/state":
+        return this.state(this.device(req));
+
+      case "PUT /api/device": {
+        this.limit(ip, 40);
+        const sub = await this.json(req);
+        if (!validSubscription(sub, this.env.DEV_PUSH_ORIGIN)) {
+          throw new HttpError(400, "This browser's notification address isn't supported.");
+        }
+        this.saveDevice(this.device(req), sub);
+        return { ok: true };
+      }
+
+      case "POST /api/device/moved": {
+        // Sent by the service worker when the browser replaces its push address by itself.
+        this.limit(ip, 40);
+        const { from, to } = await this.json(req);
+        if (typeof from !== "string" || !validSubscription(to, this.env.DEV_PUSH_ORIGIN)) {
+          throw new HttpError(400, "Bad request");
+        }
+        this.sql.exec(
+          "UPDATE devices SET sub = ?, lost_at = NULL WHERE json_extract(sub, '$.endpoint') = ?",
+          this.pack(to),
+          from,
+        );
+        return { ok: true };
+      }
+
+      case "POST /api/test": {
+        this.limit(`test ${ip}`, 5);
+        const id = this.device(req);
+        const sub = this.subscription(id);
+        if (!sub) throw new HttpError(409, "Turn on notifications first.");
+        const message = { title: "Alerts are working", body: "This is how you'll hear about an open seat.", url: "/", tag: "test" };
+        const result = await this.push(id, sub, JSON.stringify(message));
+        if (result !== "sent") throw new HttpError(502, "The test alert could not be delivered. Turn notifications off and on, then try again.");
+        return { ok: true };
+      }
+
+      case "POST /api/watches": {
+        this.limit(ip, 40);
+        const { term, nbr } = await this.json(req);
+        const id = this.device(req);
+        await this.watch(id, term, nbr);
+        return this.state(id);
+      }
+
+      case "DELETE /api/watches": {
+        const id = this.device(req);
+        const cls = url.searchParams.get("id") ?? "";
+        this.sql.exec("DELETE FROM watches WHERE class = ? AND device = ?", cls, id);
+        this.dropIfUnwatched(cls);
+        return this.state(id);
+      }
+    }
+    throw new HttpError(404, "Not found");
+  }
+
+  private state(device: string) {
+    const rows = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ?", device).toArray();
+    return {
+      alertsOn: this.subscription(device) !== null,
+      asuDown: this.failures > 1,
+      lastGoodCheck: this.lastGoodCheck || null,
+      now: Date.now(),
+      watches: rows.flatMap(({ class: id }) => {
+        const t = this.tracked.get(id);
+        if (!t) return [];
+        const { section, checkedAt, missing } = t;
+        return [{ id, ...section, checkedAt: checkedAt || null, unlisted: missing >= 3, link: asuLink(section.term, section.nbr) }];
+      }),
+    };
+  }
+
+  private async watch(device: string, term: unknown, nbr: unknown) {
+    if (typeof term !== "string" || typeof nbr !== "string" || !/^\d{4}$/.test(term) || !/^\d{5}$/.test(nbr)) {
+      throw new HttpError(400, "That isn't a class number.");
+    }
+    if (!this.subscription(device)) throw new HttpError(409, "Turn on notifications first.");
+
+    const id = keyOf(term, nbr);
+    const section = this.tracked.get(id)?.section ?? (await readSection(this.env.ASU_API, term, nbr));
+    if (!section) throw new HttpError(404, "ASU doesn't list that class number for this term.");
+    if (section.cancelled) throw new HttpError(409, "ASU has cancelled this section.");
+    if (section.closesAt !== null && section.closesAt < Date.now()) {
+      throw new HttpError(409, "Registration for this section has already ended.");
+    }
+
+    const mine = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ?", device).toArray();
+    if (mine.some((w) => w.class === id)) return;
+    if (mine.length >= MAX_WATCHES) throw new HttpError(409, `You can watch ${MAX_WATCHES} classes at a time. Remove one first.`);
+    if (!this.tracked.has(id)) {
+      if (this.tracked.size >= MAX_CLASSES) throw new HttpError(503, "The watcher is full right now. Try again later.");
+      this.sql.exec("INSERT INTO classes (id, section) VALUES (?, ?)", id, JSON.stringify(section));
+      this.tracked.set(id, { section, checkedAt: Date.now(), missing: 0 });
+    }
+    this.sql.exec("INSERT INTO watches (class, device) VALUES (?, ?)", id, device);
+    this.count("watch");
+    this.sql.exec("INSERT OR IGNORE INTO classes_ever (id) VALUES (?)", id);
+    if (this.sql.exec("UPDATE devices SET counted = 1 WHERE id = ? AND counted = 0", device).rowsWritten) this.count("student");
+    await this.ensureRunning();
+  }
+
+  private async getTerms() {
+    if (!this.terms || Date.now() - this.terms.at > 3_600_000) {
+      try {
+        this.terms = { at: Date.now(), list: await openTerms(this.env.ASU_API) };
+      } catch (e) {
+        if (!this.terms) throw e; // An old list is better than none.
+      }
+    }
+    return this.terms.list;
+  }
+
+  private async search(term: string, q: string) {
+    const query = parseQuery(q);
+    if (!query) throw new HttpError(400, "Enter a course like CSE 110, or a 5-digit class number.");
+    if (!/^\d{4}$/.test(term)) throw new HttpError(400, "Pick a term.");
+
+    const now = Date.now();
+    for (const [k, v] of this.searches) if (now - v.at > 20_000) this.searches.delete(k);
+    const key = `${term} ${JSON.stringify(query)}`;
+    let hit = this.searches.get(key);
+    if (!hit) {
+      hit = { at: now, result: search(this.env.ASU_API, term, query) };
+      this.searches.set(key, hit);
+      hit.result.catch(() => this.searches.delete(key));
+    }
+    return hit.result;
+  }
+
+  /** The random id a browser made for itself. It is the only thing that links a person to a list. */
+  private device(req: Request): string {
+    const id = req.headers.get("X-Device") ?? "";
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(400, "Reload the page and try again.");
+    return id;
+  }
+
+  private subscription(device: string): Subscription | null {
+    const row = this.sql.exec<{ sub: string | null }>("SELECT sub FROM devices WHERE id = ?", device).toArray()[0];
+    return row?.sub ? JSON.parse(row.sub) : null;
+  }
+
+  private pack({ endpoint, keys }: Subscription) {
+    return JSON.stringify({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } });
+  }
+
+  private saveDevice(id: string, sub: Subscription) {
+    const packed = this.pack(sub);
+    if (JSON.stringify(this.subscription(id)) === packed) return;
+    this.sql.exec(
+      `INSERT INTO devices (id, sub) VALUES (?, ?)
+       ON CONFLICT (id) DO UPDATE SET sub = excluded.sub, lost_at = NULL`, id, packed);
+  }
+
+  private async json(req: Request): Promise<any> {
+    const text = await req.text();
+    try {
+      const v = text.length < 5000 ? JSON.parse(text) : null;
+      if (v && typeof v === "object") return v;
+    } catch {}
+    throw new HttpError(400, "Bad request");
+  }
+
+  private limit(who: string, perMinute: number) {
+    const now = Date.now();
+    if (this.hits.size > 5000) this.hits.clear();
+    const h = this.hits.get(who);
+    if (!h || now - h.since > 60_000) this.hits.set(who, { since: now, count: 1 });
+    else if (++h.count > perMinute) throw new HttpError(429, "Too many requests. Wait a minute and try again.");
+  }
+}

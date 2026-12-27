@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { endOfDay, parseQuery, toSection } from "../src/asu.ts";
+import { b64url, createVapidKeys, encrypt, unb64url, validSubscription, vapidHeader } from "../src/push.ts";
+import { asuRow } from "./fixtures.ts";
+
+test("reads course names and class numbers the way students type them", () => {
+  assert.deepEqual(parseQuery(" 12440 "), { nbr: "12440" });
+  for (const q of ["CSE 110", "cse110", "Cse-110"]) assert.deepEqual(parseQuery(q), { subject: "CSE", number: "110" });
+  for (const q of ["", "1244", "calculus", "CSE", "12440&x=1"]) assert.equal(parseQuery(q), null);
+});
+
+test("turns an ASU row into a section", () => {
+  const s = toSection(asuRow())!;
+  assert.equal(s.open, 54);
+  assert.equal(s.when, "T Th 3:00 PM to 4:15 PM");
+  assert.equal(s.where, "Tempe - PSH152");
+  assert.equal(s.instructor, "Soumya Indela");
+  const hybrid: any = asuRow();
+  hybrid.DAYLIST = ["Th", "&nbsp;"];
+  assert.equal(toSection(hybrid)!.when, "Th 3:00 PM to 4:15 PM");
+});
+
+test("never guesses a seat count", () => {
+  const row: any = asuRow();
+  delete row.seatInfo;
+  assert.equal(toSection(row), null);
+  assert.equal(toSection(asuRow({ cap: 30, taken: 34 }))!.open, 0);
+  assert.equal(toSection(asuRow({ status: "X" }))!.open, 0);
+});
+
+test("a deadline lasts until midnight in Arizona", () => {
+  assert.equal(endOfDay("2027-01-31 00:00:00.0"), Date.parse("2027-02-01T00:00:00-07:00"));
+  assert.equal(endOfDay(""), null);
+});
+
+test("encryption reproduces the example in RFC 8291", async () => {
+  const pub = unb64url("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8");
+  const jwk = { kty: "EC", crv: "P-256", x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33)) };
+  const ec = { name: "ECDH", namedCurve: "P-256" };
+  const pair = {
+    publicKey: await crypto.subtle.importKey("jwk", jwk, ec, true, []),
+    privateKey: await crypto.subtle.importKey("jwk", { ...jwk, d: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw" }, ec, true, ["deriveBits"]),
+  } as CryptoKeyPair;
+  const out = await encrypt(
+    "When I grow up, I want to be a watermelon",
+    { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" },
+    { salt: unb64url("DGv6ra1nlYgDCS1FRnbzlw"), pair },
+  );
+  assert.equal(b64url(out),
+    "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
+});
+
+test("the server signature verifies against its public key", async () => {
+  const keys = await createVapidKeys();
+  const header = await vapidHeader("https://fcm.googleapis.com/fcm/send/abc", "https://example.com", keys);
+  const [, jwt, k] = /^vapid t=(.+), k=(.+)$/.exec(header)!;
+  const [h, c, sig] = jwt.split(".");
+  const key = await crypto.subtle.importKey("raw", unb64url(k), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, unb64url(sig), new TextEncoder().encode(`${h}.${c}`)));
+  assert.equal(JSON.parse(atob(c)).aud, "https://fcm.googleapis.com");
+});
+
+test("only real push services are accepted", async () => {
+  const keys = { p256dh: (await createVapidKeys()).publicKey, auth: b64url(new Uint8Array(16)) };
+  const ok = (endpoint: string) => validSubscription({ endpoint, keys });
+  assert.ok(ok("https://fcm.googleapis.com/fcm/send/x"));
+  assert.ok(ok("https://web.push.apple.com/x"));
+  assert.ok(!ok("https://evil.com/fcm.googleapis.com"));
+  assert.ok(!ok("https://fcm.googleapis.com.evil.com/x"));
+  assert.ok(!ok("http://fcm.googleapis.com/x"));
+  assert.ok(!ok("http://127.0.0.1/x"));
+});

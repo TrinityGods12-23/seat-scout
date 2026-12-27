@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Seat Scout: free ASU class seat alerts</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Watch a full ASU class and get a notification when a seat opens. Free, with no account.">
+<meta name="theme-color" content="#aebcff">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="hall">
+  <div class="top">
+    <strong class="name">Seat Scout</strong>
+    <span id="pulse" role="status"></span>
+  </div>
+  <div class="pitch">
+    <h1>Class full? We'll ping you when it isn't.</h1>
+    <form id="find" autocomplete="off">
+      <label for="q">Which ASU class do you need?</label>
+      <div class="field">
+        <input id="q" name="q" placeholder="CSE 110 or 12440" maxlength="12" autocapitalize="characters" spellcheck="false" required>
+        <select id="term" aria-label="Term"></select>
+        <button id="go">Find class</button>
+      </div>
+    </form>
+  </div>
+  <svg id="seats" aria-hidden="true" preserveAspectRatio="xMidYMax slice"></svg>
+</header>
+
+<main>
+  <p id="notice" role="alert" hidden></p>
+
+  <section id="setup" hidden>
+    <h2 id="setup-title"></h2>
+    <p id="setup-text"></p>
+    <ol id="setup-steps"></ol>
+    <button id="setup-go" hidden>Turn on notifications</button>
+  </section>
+
+  <section id="results" hidden aria-live="polite">
+    <div class="head"><h2 id="results-title"></h2><button id="results-close" class="quiet">Close</button></div>
+    <p id="results-note"></p>
+    <ul id="sections" class="rows"></ul>
+  </section>
+
+  <section id="mine">
+    <div class="head"><h2>Your classes</h2><button id="test" class="quiet" hidden>Send a test alert</button></div>
+    <p id="empty">Nothing here yet. Search for a class and press Watch. Your browser will ask to allow notifications the first time.</p>
+    <ul id="watches" class="rows"></ul>
+  </section>
+
+  <section id="how">
+    <h2>Good to know</h2>
+    <details><summary>How often does it check?</summary><p>About every 30 seconds, day and night, using the live seat counts in ASU's public class search. You can close this page.</p></details>
+    <details><summary>When will I get a ping?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. Tap the notification to go to the class on ASU's site.</p></details>
+    <details><summary>Does it save me the seat?</summary><p>No. You still register yourself, and someone else may get there first. If some of the seats are reserved, the ping says so.</p></details>
+    <details><summary>Phone or laptop?</summary><p>Phone, if you can. A laptop only shows notifications while it's awake with the browser running.</p></details>
+    <details><summary>When does it stop?</summary><p>When registration for the class ends, or when you press Stop.</p></details>
+    <details><summary>What do you know about me?</summary><p>No name, email, phone number or ASU login. We keep a random ID, your browser's notification address and the classes you picked. Visits are only counted, never tied to a person.</p></details>
+  </section>
+  <footer>Seat Scout is a student project. It is not run or endorsed by Arizona State University.</footer>
+</main>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

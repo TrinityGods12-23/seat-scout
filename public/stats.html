@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Seat Scout in numbers</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<style>
+.totals{display:grid;margin:0}#since{margin-top:12px}
+.totals{grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 24px}
+.totals dd{font-size:clamp(32px,6vw,52px);font-weight:800;line-height:1.05;letter-spacing:-.02em;color:var(--ink)}
+.totals div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+.totals dt{font-weight:500;color:var(--soft)}
+#chart{display:flex;align-items:flex-end;gap:2px;height:180px;border-bottom:1px solid var(--line)}
+#chart div{flex:1;height:100%;display:flex;align-items:flex-end}
+#chart i{display:block;width:100%;background:light-dark(#463fb0,#aebcff);border-radius:4px 4px 0 0}
+#chart div:hover i,#chart div:focus-visible i{background:var(--go)}
+.ends{display:flex;justify-content:space-between;font-size:14px;color:var(--soft)}
+#read{min-height:1.5em;font-weight:600}
+table{border-collapse:collapse;margin-top:10px}td,th{text-align:left;padding:4px 28px 4px 0;font-variant-numeric:tabular-nums}
+summary{cursor:pointer;padding-block:10px}
+@media(max-width:560px){.totals{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header class="hall">
+  <div class="top"><a class="name" href="/">Seat Scout</a></div>
+  <div class="pitch"><h1>Seat Scout in numbers</h1><p id="since"></p></div>
+</header>
+<main>
+  <p id="notice" role="alert" hidden></p>
+  <dl class="totals" id="totals"></dl>
+  <section>
+    <h2>Visitors per day, last 30 days</h2>
+    <p id="read" aria-live="polite"></p>
+    <div><div id="chart"></div><div class="ends"><span id="from"></span><span>Today</span></div></div>
+    <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Visitors</th></tr></thead><tbody id="table"></tbody></table></details>
+  </section>
+  <section>
+    <h2>How these are counted</h2>
+    <p id="empty">Each browser counts as one visitor, so someone who uses a phone and a laptop counts twice. Known bots are left out. An alert counts when the phone's or browser's notification service accepts it. No names, addresses or accounts are collected.</p>
+  </section>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const el = (tag, text = "") => Object.assign(document.createElement(tag), { textContent: text });
+const date = (d, o = { month: "short", day: "numeric" }) => new Date(`${d}T12:00:00`).toLocaleDateString("en-US", o);
+const visitors = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? "visitor" : "visitors"}`;
+try {
+  const res = await fetch("/api/stats");
+  if (!res.ok) throw 0;
+  const s = await res.json();
+  $("since").textContent = s.since ? `Since ${date(s.since, { month: "long", day: "numeric", year: "numeric" })}` : "Counting starts with the first visit.";
+  for (const [label, n] of [["visitors", s.visitors], ["students who watched a class", s.students], ["alerts sent", s.alerts],
+    ["different classes watched", s.classes], ["seat openings caught", s.openings], ["classes watched right now", s.watchingNow]]) {
+    const box = el("div");
+    box.append(el("dt", label), el("dd", n.toLocaleString("en-US")));
+    $("totals").append(box);
+  }
+  const top = Math.max(1, ...s.days.map((d) => d.visitors));
+  const show = (d) => ($("read").textContent = `${date(d.day)}: ${visitors(d.visitors)}`);
+  for (const d of s.days) {
+    const col = el("div"), bar = el("i");
+    bar.style.height = `${(d.visitors / top) * 100}%`;
+    col.tabIndex = 0;
+    col.setAttribute("role", "img");
+    col.setAttribute("aria-label", `${date(d.day)}: ${visitors(d.visitors)}`);
+    col.onpointerenter = col.onfocus = () => show(d);
+    col.append(bar);
+    $("chart").append(col);
+    const tr = el("tr");
+    tr.append(el("td", date(d.day)), el("td", String(d.visitors)));
+    $("table").prepend(tr);
+  }
+  $("from").textContent = date(s.days[0].day);
+  show(s.days.at(-1));
+} catch {
+  $("notice").textContent = "The numbers can't be loaded right now. Try again in a minute.";
+  $("notice").hidden = false;
+}
+</script>
+</body>
+</html>

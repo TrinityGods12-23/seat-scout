@@ -1,0 +1,14 @@
+{
+  "name": "Seat Scout",
+  "short_name": "Seat Scout",
+  "description": "Get a notification when a full ASU class opens up.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#aebcff",
+  "theme_color": "#aebcff",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

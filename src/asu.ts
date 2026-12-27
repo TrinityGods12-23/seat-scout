@@ -1,0 +1,152 @@
+// Talks to the public endpoint behind ASU's own class search page.
+// It is not a documented API, so every field is checked before it is trusted.
+
+export interface Section {
+  term: string;
+  nbr: string;
+  course: string;
+  title: string;
+  kind: string;
+  instructor: string;
+  when: string;
+  where: string;
+  dates: string;
+  open: number;
+  cap: number;
+  /** ASU holds some of the seats for particular groups of students. */
+  reserved: boolean;
+  cancelled: boolean;
+  /** When registration for this section ends (ms), or null if ASU gives no date. */
+  closesAt: number | null;
+}
+
+export interface Term {
+  value: string;
+  label: string;
+}
+
+export class AsuError extends Error {}
+
+export type Query = { nbr: string } | { subject: string; number: string };
+
+/** Accepts "12440", "CSE 110", "cse110". Returns null for anything else. */
+export function parseQuery(input: string): Query | null {
+  const text = input.trim().toUpperCase();
+  if (/^\d{5}$/.test(text)) return { nbr: text };
+  const course = /^([A-Z]{2,4})[\s-]*(\d{3}[A-Z]?)$/.exec(text);
+  return course ? { subject: course[1], number: course[2] } : null;
+}
+
+export function searchPath(term: string, query: Query): string {
+  const params = new URLSearchParams({
+    refine: "Y",
+    campusOrOnlineSelection: "A",
+    honors: "F",
+    promod: "F",
+    searchType: "all",
+    term,
+  });
+  if ("nbr" in query) params.set("keywords", query.nbr);
+  else {
+    params.set("subject", query.subject);
+    params.set("catalogNbr", query.number);
+  }
+  return `/classes?${params}`;
+}
+
+/** The page on ASU's site that shows one section. */
+export function asuLink(term: string, nbr: string): string {
+  return `https://catalog.apps.asu.edu/catalog/classes/classlist${searchPath(term, { nbr }).slice("/classes".length)}`;
+}
+
+async function get(base: string, path: string): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(base + path, {
+      // ASU's page sends exactly this header for visitors who are not signed in.
+      headers: { Authorization: "Bearer null", Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new AsuError("ASU class search did not respond");
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new AsuError(`ASU class search answered ${res.status}`);
+  }
+  try {
+    return await res.json();
+  } catch {
+    throw new AsuError("ASU class search sent something unreadable");
+  }
+}
+
+/** ASU puts "&nbsp;" in blank cells. */
+const str = (v: unknown): string => (typeof v === "string" ? v.replaceAll("&nbsp;", " ").replaceAll("&amp;", "&").trim() : "");
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : []);
+
+/** "2027-01-17 00:00:00.0" is a day in Arizona (UTC-7 all year). Returns the end of that day. */
+export function endOfDay(value: unknown): number | null {
+  const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(str(value));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3] + 1, 7) : null;
+}
+
+/** Returns null when a row lacks a usable live seat count, so it can never look "full" or "open". */
+export function toSection(row: any): Section | null {
+  const c = row?.CLAS;
+  const cap = row?.seatInfo?.ENRL_CAP;
+  const taken = row?.seatInfo?.ENRL_TOT;
+  if (!c || !/^\d{5}$/.test(str(c.CLASSNBR)) || !Number.isFinite(cap) || !Number.isFinite(taken)) return null;
+
+  const days = list(row.DAYLIST);
+  const starts = list(c.STARTTIMES);
+  const ends = list(c.ENDTIMES);
+  const when = days
+    .map((d, i) => [d, starts[i] && ends[i] ? `${starts[i]} to ${ends[i]}` : ""].filter(Boolean).join(" "))
+    .filter(Boolean);
+  const places = Array.isArray(row.LOCATIONBUILDING) ? row.LOCATIONBUILDING.map((b: any) => str(b?.NAME)) : [];
+  const dates = Array.isArray(c.MEETINGDATES) ? list(c.MEETINGDATES[0]) : [];
+  const cancelled = str(c.CLASSSTAT) !== "" && str(c.CLASSSTAT) !== "A";
+
+  return {
+    term: str(c.STRM),
+    nbr: str(c.CLASSNBR),
+    course: `${str(c.SUBJECT)} ${str(c.CATALOGNBR)}`,
+    title: str(c.COURSETITLELONG) || str(c.TITLE),
+    kind: str(c.DESCR2),
+    instructor: list(c.INSTRUCTORSLIST).filter(Boolean).join(", "),
+    when: [...new Set(when)].join("; "),
+    where: [...new Set(places.filter(Boolean))].join("; "),
+    dates: dates.length === 2 ? `${dates[0]} to ${dates[1]}` : "",
+    open: cancelled ? 0 : Math.max(0, cap - taken),
+    cap,
+    reserved: c.HASACTIVERESERVEDSEATS === "Y",
+    cancelled,
+    closesAt: endOfDay(c.ENROLLDEADLINE) ?? endOfDay(c.ENDDATE),
+  };
+}
+
+export async function search(base: string, term: string, query: Query) {
+  const data = await get(base, searchPath(term, query));
+  if (!Array.isArray(data?.classes)) throw new AsuError("ASU class search changed its format");
+  const sections = (data.classes as any[]).map(toSection).filter((s): s is Section => s !== null);
+  if (data.classes.length && !sections.length) throw new AsuError("ASU class search changed its format");
+  return { sections, total: Number(data.total?.value) || sections.length };
+}
+
+/** Live reading for one section, or null if ASU does not list it. */
+export async function readSection(base: string, term: string, nbr: string): Promise<Section | null> {
+  const { sections } = await search(base, term, { nbr });
+  return sections.find((s) => s.nbr === nbr && s.term === term) ?? null;
+}
+
+/** The current term and every later one ASU has published, soonest first. */
+export async function openTerms(base: string): Promise<Term[]> {
+  const data = await get(base, "/terms");
+  const current = str(data?.currentTerm?.[0]?.value);
+  if (!current || !Array.isArray(data?.fullList)) throw new AsuError("ASU class search changed its format");
+  return (data.fullList as any[])
+    .map((t) => ({ value: str(t?.value), label: str(t?.label) }))
+    .filter((t) => /^\d{4}$/.test(t.value) && t.label && t.value >= current)
+    .sort((a, b) => a.value.localeCompare(b.value));
+}

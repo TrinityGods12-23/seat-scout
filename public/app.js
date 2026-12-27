@@ -77,6 +77,7 @@ async function busy(button, label, work, fail = (m) => say(m, true)) {
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 // An app installed from Samsung Internet never shows the notification question, and the request never finishes.
+// It does share the browser's own answer, so allowing notifications there works for both.
 const samsungApp = installed && /SamsungBrowser/.test(navigator.userAgent);
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
@@ -132,7 +133,7 @@ function askPermission() {
     return answer;
   }).finally(() => { asking = null; });
   return within(samsungApp || unanswered ? 3_000 : 10_000, asking, samsungApp
-    ? `Samsung Internet can't turn on notifications in an installed app. ${config?.email ? "Add your email above, or use" : "Use"} Chrome instead.`
+    ? "This app can't ask about notifications. Turn them on in Samsung Internet first. The steps are under Notification."
     : "Notifications are still off. If your device is asking about them, tap Allow, then try again.").catch((e) => {
     if (e.late) unanswered = true;
     drawAlerts();
@@ -176,7 +177,7 @@ function testArrives() {
 
 /** The Notification row of the form: what will happen, or what the person has to fix first. */
 function drawAlerts() {
-  let text = "Sent by this browser, on this device. No email or account needed.";
+  let text;
   const install = isApple && !installed;
   let warn = true;
   let turnOn = false;
@@ -186,20 +187,25 @@ function drawAlerts() {
   } else if (!canPush) {
     text = "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari. If you came from another app, use its option to open the page in your browser.";
   } else if (Notification.permission === "denied") {
-    text = "Notifications are blocked. Allow them for Seat Scout in the site settings next to the address bar, or in your phone's notification settings. Then reload this page.";
+    text = installed
+      ? "Notifications are blocked. Allow them in your phone's settings, under Apps, Seat Scout, Notifications. If they're on there, allow them for this site in your browser too. Then come back here."
+      : "Notifications are blocked. Allow them for Seat Scout in the site settings next to the address bar, or in your phone's notification settings. Then reload this page.";
   } else if (state.alertsOn) {
     text = "On for this device.";
     warn = false;
   } else if (samsungApp && Notification.permission === "default") {
-    text = "Samsung Internet can't turn on notifications in an installed app. Open Seat Scout in Chrome, install it from there, and add your classes in that app.";
+    text = "Off. This app can't ask about notifications, but your browser can. Open myseatscout.pages.dev in Samsung Internet, tap Turn on notifications, and tap Allow. Then come back here.";
   } else if (unanswered) {
-    text = "Off for this device. If your phone or computer is asking about notifications, tap Allow. If you don't see a question, open Seat Scout in your browser and turn them on there.";
+    text = `Off for this device. If it's asking about notifications, tap Allow. ${installed
+      ? "If you don't see a question, open myseatscout.pages.dev in the browser you installed this app from, turn on notifications there, and come back here."
+      : "If you don't see a question, check your browser's notification settings."}`;
     turnOn = true;
   } else if (state.watches.length) {
     text = "Off for this device, so you won't hear about open seats.";
     turnOn = true;
   } else {
-    text += " Your browser will ask for permission the first time.";
+    text = "Get an alert on this device when a seat opens. No email or account needed.";
+    turnOn = loaded;
     warn = false;
   }
   if (warn && byEmail) {
@@ -236,13 +242,19 @@ function emailError(text = "") {
 
 // ---- Installing: Android browsers can offer it as one button ----
 
-if (/Android/.test(navigator.userAgent) && !/SamsungBrowser/.test(navigator.userAgent)) {
+if (/Android/.test(navigator.userAgent)) {
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     $("install-now").hidden = false;
-    $("install-go").onclick = () => {
-      $("install-now").hidden = true; // The browser lets each offer be used once.
-      e.prompt();
+    $("install-go").onclick = async () => {
+      // Asking before installing matters: some installed apps can't ask by themselves.
+      await Promise.resolve(canPush && allowPush()).catch(() => {});
+      try {
+        await e.prompt();
+        $("install-now").hidden = true; // The browser lets each offer be used once.
+      } catch {
+        $("install-go").textContent = "Tap again to install"; // The answer took so long that the first tap no longer counts.
+      }
     };
   });
   addEventListener("appinstalled", () => ($("install-now").hidden = true));
@@ -496,4 +508,9 @@ try {
 await refresh().catch((e) => { if (!loaded) $("empty").textContent = e.message; });
 setInterval(() => { if (!document.hidden && (state.watches.length || state.email)) refresh().catch(() => {}); }, 30_000);
 setInterval(drawTimes, 1000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh().catch(() => {}); });
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  // They may have just allowed notifications in the browser or the phone's settings.
+  if (config && canPush && !state.alertsOn && Notification.permission === "granted") await connectPush().catch(() => {});
+  refresh().catch(() => {});
+});

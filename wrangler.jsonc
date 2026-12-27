@@ -9,8 +9,10 @@
   // Safety net only. The watcher schedules itself; this restarts it if that ever stops.
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
-    "ASU_API": "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search"
+    "ASU_API": "https://eadvs-cscc-catalog-api.apps.asu.edu/catalog-microservices/api/v1/search",
+    "SITE_URL": "https://seat-scout.seatscout.workers.dev"
   },
+  // Email alerts appear once these secrets are set in Cloudflare: BREVO_API_KEY, MAIL_FROM.
   "observability": { "enabled": true },
   // Every pull request gets its own test copy, with its own empty watch list and no effect on the live site.
   "previews": {

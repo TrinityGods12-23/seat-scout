@@ -70,7 +70,7 @@ const installed = matchMedia("(display-mode: standalone)").matches || navigator.
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 let config = null;
-let state = { watches: [], alertsOn: false };
+let state = { watches: [], alertsOn: false, email: null };
 let loaded = false;
 let found = null;
 const picked = new Set();
@@ -127,6 +127,7 @@ function drawAlerts() {
   let steps = [];
   let warn = true;
   let turnOn = false;
+  const byEmail = state.email?.confirmed;
   if (isApple && !installed) {
     text = "On iPhone and iPad, Apple allows notifications only from the Home Screen:";
     steps = ["Tap the Share button in Safari.", "Tap Add to Home Screen, then Add.", "Open Seat Scout from its new icon and add your classes there."];
@@ -144,12 +145,36 @@ function drawAlerts() {
     text += " Your browser will ask for permission the first time.";
     warn = false;
   }
+  if (warn && byEmail) {
+    text = `Off for this device. Alerts go to your email instead. ${steps.length ? "To get notifications here too:" : ""}`;
+    warn = false;
+  } else if (warn && config?.email) {
+    text += steps.length ? "" : " You can also use email instead.";
+  }
   $("alerts").classList.toggle("warn", warn);
   $("alerts-text").textContent = text;
   $("alerts-steps").replaceChildren(...steps.map((s) => el("li", {}, s)));
   $("alerts-steps").hidden = !steps.length;
   $("alerts-on").hidden = !turnOn;
   $("test").hidden = !state.alertsOn;
+  drawEmail();
+}
+
+function drawEmail() {
+  const { email } = state;
+  $("email-row").hidden = $("stored-email").hidden = !config?.email;
+  $("email").hidden = $("email-hint").hidden = Boolean(email);
+  $("email-text").hidden = !email;
+  $("email-text").textContent = !email ? ""
+    : email.confirmed ? `Alerts go to ${email.address}.`
+    : `Check ${email.address} for a link to confirm it, including the spam folder. No alerts go there until you do.`;
+  $("email-go").textContent = email ? "Remove" : "Add email";
+}
+
+function emailError(text = "") {
+  $("email-error").textContent = text;
+  $("email-error").hidden = !text;
+  $("email").setAttribute("aria-invalid", String(Boolean(text)));
 }
 
 // ---- Drawing ----
@@ -168,6 +193,13 @@ function ago(ms) {
 const small = (text) => (text ? el("small", {}, text) : "");
 const flag = (text) => (text ? el("span", { className: "flag" }, text) : "");
 const status = (kind, text) => el("span", { className: `status ${kind}` }, text);
+
+/** ASU's own class search page for one section. */
+function asuPage(s) {
+  const link = el("a", { href: s.link, target: "_blank", rel: "noopener" }, "View at ASU");
+  link.setAttribute("aria-label", `View ${s.course}, class ${s.nbr} at ASU`);
+  return link;
+}
 
 function seats(s) {
   if (s.cancelled) return status("full", "Cancelled");
@@ -203,7 +235,8 @@ function drawFound() {
       el("td", {}, el("strong", {}, s.nbr), small(s.kind), small(s.title !== title ? s.title : "")),
       el("td", {}, s.instructor),
       el("td", {}, s.when || s.where, small(s.when ? s.where : ""), small(s.dates)),
-      el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), small(s.open && s.reserved ? "Some reserved" : "")));
+      el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), small(s.open && s.reserved ? "Some reserved" : "")),
+      el("td", {}, asuPage(s)));
     if (!off) {
       box.addEventListener("change", () => {
         picked[box.checked ? "add" : "delete"](id);
@@ -211,7 +244,7 @@ function drawFound() {
         say();
         drawWatchButton();
       });
-      line.addEventListener("click", (e) => { if (e.target !== box) box.click(); });
+      line.addEventListener("click", (e) => { if (e.target !== box && !e.target.closest("a")) box.click(); });
     }
     return line;
   }));
@@ -226,8 +259,6 @@ function drawWatches() {
   $("empty").textContent = "No active watches. Classes you watch will be listed here with their current status.";
   $("mine").hidden = !state.watches.length;
   $("watches").replaceChildren(...state.watches.map((w) => {
-    const link = el("a", { href: w.link, target: "_blank", rel: "noopener" }, "View at ASU");
-    link.setAttribute("aria-label", `View ${w.course}, class ${w.nbr} at ASU`);
     const stop = el("button", { type: "button" }, "Stop");
     stop.setAttribute("aria-label", `Stop watching ${w.course}, class ${w.nbr}`);
     stop.addEventListener("click", () => busy(stop, "Stopping", async () => {
@@ -248,7 +279,7 @@ function drawWatches() {
         small(w.open && w.reserved ? "Some of these seats are reserved for certain students." : "")),
       el("td", {}, w.checkedAt === null ? status("wait", "Checking") : seats(w)),
       checked,
-      el("td", {}, el("div", { className: "act" }, link, stop)));
+      el("td", {}, el("div", { className: "act" }, asuPage(w), stop)));
   }));
   drawTimes();
 }
@@ -305,7 +336,8 @@ $("watch").addEventListener("click", () => {
   }
   const wanted = direct ? [{ term: $("term").value, nbr: typed }] : found.sections.filter((s) => picked.has(idOf(s)));
   busy($("watch"), "Adding", async () => {
-    await allowPush();
+    // Someone with a confirmed email can go on without browser notifications.
+    await allowPush().catch((e) => { if (!state.email?.confirmed) throw e; });
     try {
       for (const { term, nbr } of wanted) {
         setState(await api("POST", "/api/watches", { term, nbr }));
@@ -321,6 +353,15 @@ $("watch").addEventListener("click", () => {
 $("q").addEventListener("input", () => { fieldError(); say(); });
 $("results-close").addEventListener("click", () => { found = null; picked.clear(); say(); drawFound(); $("q").focus(); });
 $("alerts-on").addEventListener("click", () => busy($("alerts-on"), "Turning on", async () => { await allowPush(); await refresh(); }));
+$("email-go").addEventListener("click", () => busy($("email-go"), state.email ? "Removing" : "Sending", async () => {
+  emailError();
+  if (state.email) return setState(await api("DELETE", "/api/email"));
+  if (!$("email").value.trim()) throw new Error("Enter your email address.");
+  setState(await api("PUT", "/api/email", { address: $("email").value }));
+  $("email").value = "";
+}, emailError));
+$("email").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("email-go").click(); } });
+$("email").addEventListener("input", () => emailError());
 $("test").addEventListener("click", () => busy($("test"), "Sending", async () => {
   await api("POST", "/api/test");
   say("Test alert sent. It should arrive in a few seconds.");
@@ -357,6 +398,6 @@ try {
   say(e.message, true);
 }
 await refresh().catch((e) => { if (!loaded) $("empty").textContent = e.message; });
-setInterval(() => { if (!document.hidden && state.watches.length) refresh().catch(() => {}); }, 30_000);
+setInterval(() => { if (!document.hidden && (state.watches.length || state.email)) refresh().catch(() => {}); }, 30_000);
 setInterval(drawTimes, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh().catch(() => {}); });

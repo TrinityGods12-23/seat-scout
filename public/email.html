@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Seat Scout email alerts</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<header>
+  <div class="page bar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="#ffc627" d="M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3z"/><path fill="var(--seat)" d="M3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z"/></svg>
+      <strong>Seat Scout</strong> <span>for ASU students</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/#how">How it works</a>
+      <a href="/#stored">What do we store about you?</a>
+    </nav>
+    <button type="button" id="theme">Dark mode</button>
+  </div>
+</header>
+<main class="page">
+  <div class="intro"><h1 id="title">Email alerts</h1><p id="text" role="status">Open this page from a link in a Seat Scout email.</p></div>
+  <p><button type="button" id="go" class="primary" hidden></button></p>
+</main>
+<footer><p class="page">Seat Scout is an independent student project and is not affiliated with Arizona State University.</p></footer>
+<script type="module">
+// A button, not an automatic action: mail scanners open links by themselves.
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const actions = {
+  confirm: ["Confirm your email alerts", "Press Confirm to get an email when a class you watch opens.", "Confirm", "Your email is confirmed", "Go back to Seat Scout, where you added it, to pick your classes."],
+  stop: ["Stop email alerts", "We'll delete your address. Browser notifications, if you use them, keep working.", "Stop emails", "Emails stopped", "Your address has been deleted."],
+};
+const kind = Object.keys(actions).find((k) => params.has(k));
+if (kind) {
+  const [title, text, label, done, after] = actions[kind];
+  $("title").textContent = title;
+  $("text").textContent = text;
+  $("go").textContent = label;
+  $("go").hidden = false;
+  $("go").addEventListener("click", async () => {
+    $("go").disabled = true;
+    try {
+      const res = await fetch(`/api/email/${kind}?token=${encodeURIComponent(params.get(kind))}`, { method: "POST" });
+      if (!res.ok) throw new Error((await res.json()).error);
+      $("title").textContent = done;
+      $("text").textContent = after;
+      $("go").hidden = true;
+    } catch (e) {
+      $("text").textContent = e.message || "Something went wrong. Try again.";
+      $("go").disabled = false;
+    }
+  });
+}
+</script>
+</body>
+</html>

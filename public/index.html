@@ -10,19 +10,20 @@
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 </head>
 <body>
 <header>
   <div class="page bar">
     <a class="brand" href="/">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="#ffc627" d="M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3z"/><path fill="#8c1d40" d="M3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z"/></svg>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="#ffc627" d="M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3z"/><path fill="var(--seat)" d="M3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z"/></svg>
       <strong>Seat Scout</strong> <span>for ASU students</span>
     </a>
     <nav aria-label="Main">
-      <a href="#how">How it works</a>
-      <a href="#faq">FAQ</a>
-      <a href="https://github.com/TrinityGods12-23/seat-scout">GitHub</a>
+      <a href="/#how">How it works</a>
+      <a href="/#stored">What do we store about you?</a>
     </nav>
+    <button type="button" id="theme">Dark mode</button>
   </div>
 </header>
 
@@ -54,7 +55,7 @@
       </div>
       <p id="results-note" class="hint"></p>
       <table id="sections-table" class="choose">
-        <thead><tr><th><span class="sr">Watch</span></th><th>Class</th><th>Instructor</th><th>Days and location</th><th>Seats</th></tr></thead>
+        <thead><tr><th><span class="sr">Watch</span></th><th>Class</th><th>Instructor</th><th>Days and location</th><th>Seats</th><th>ASU page</th></tr></thead>
         <tbody id="sections"></tbody>
       </table>
     </div>
@@ -67,6 +68,17 @@
       </div>
       <button type="button" id="alerts-on" hidden>Turn on</button>
       <button type="button" id="test" hidden>Send a test alert</button>
+    </div>
+
+    <div class="alerts" id="email-row" hidden>
+      <label for="email">Email <span class="hint">(optional)</span></label>
+      <div>
+        <p id="email-text" hidden></p>
+        <input id="email" type="email" maxlength="254" placeholder="name@asu.edu" aria-describedby="email-hint email-error">
+        <p id="email-hint" class="hint">Get the same alerts by email. We'll send a link to confirm it's yours.</p>
+        <p id="email-error" class="error" role="alert" hidden></p>
+      </div>
+      <button type="button" id="email-go">Add email</button>
     </div>
 
     <div class="submit">
@@ -94,17 +106,21 @@
     <ol class="steps">
       <li><strong>Enter your ASU class.</strong> Search by course and pick your section, or type its class number.</li>
       <li><strong>Seat Scout checks for openings.</strong> It reads ASU's public class search about every 30 seconds, even after you close this page.</li>
-      <li><strong>Get notified when a seat becomes available.</strong> Tap the notification to open the class at ASU, then register there.</li>
+      <li><strong>Get notified when a seat becomes available.</strong> You hear once each time a full class opens. We don't hold the seat, so register at ASU right away.</li>
     </ol>
+    <p class="hint">Phones are the most reliable. A laptop shows notifications only while it's awake with the browser running.</p>
   </section>
 
-  <section id="faq">
-    <h2>FAQ</h2>
-    <details><summary>When will I get a notification?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens.</p></details>
-    <details><summary>Does Seat Scout save the seat or register me?</summary><p>No. You register yourself at ASU, and someone else may get there first. If some of the seats are reserved for certain students, the notification says so.</p></details>
-    <details><summary>Should I use my phone or my laptop?</summary><p>Your phone, if you can. A laptop shows notifications only while it's awake and the browser is running. On an iPhone or iPad, add Seat Scout to your Home Screen first.</p></details>
-    <details><summary>When does a watch end?</summary><p>When registration for that class ends, or when you press Stop.</p></details>
-    <details><summary>What do you store about me?</summary><p>No name, email, phone number or ASU login. Seat Scout keeps a random ID, your browser's notification address and the classes you picked. Visits are only counted, never tied to a person.</p></details>
+  <section id="stored">
+    <h2>What do we store about you?</h2>
+    <p>As little as we can. You never need an account, and we don't ask for your name or ASU login. We store:</p>
+    <ul>
+      <li>A random ID for this browser, and the classes you're watching.</li>
+      <li>Your browser's notification address, if you turn notifications on.</li>
+      <li id="stored-email" hidden>Your email address, only if you add one. We use it only for alerts, which are sent through an email service called Brevo, and delete it when you remove it. After 30 days, we also delete it as soon as you have no classes on your list.</li>
+      <li>Total counts, such as how many people visited. They aren't tied to you.</li>
+    </ul>
+    <p>Press Stop to delete a class from your list. We delete it ourselves when registration for that class ends.</p>
   </section>
 </main>
 <footer><p class="page">Seat Scout is an independent student project and is not affiliated with Arizona State University.</p></footer>

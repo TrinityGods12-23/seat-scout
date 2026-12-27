@@ -1,10 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { AsuError, asuLink, openTerms, parseQuery, readSection, search, type Section, type Term } from "./asu.ts";
-import { createVapidKeys, send, validSubscription, vapidHeader, type Subscription, type VapidKeys } from "./push.ts";
+import { cleanEmail, mailReady, sendMail, type MailEnv } from "./mail.ts";
+import { createVapidKeys, send, validSubscription, vapidHeader, type SendResult, type Subscription, type VapidKeys } from "./push.ts";
 
-export interface Env {
+export interface Env extends MailEnv {
   WATCHER: DurableObjectNamespace<Watcher>;
   ASU_API: string;
+  /** The public address, used in links inside emails. */
+  SITE_URL?: string;
   /** Set only by the end-to-end test, so it can stand in for a push service. */
   DEV_PUSH_ORIGIN?: string;
   /** Also only for that test: runs the clock this many times faster. */
@@ -20,14 +23,20 @@ const TICK_MS = 15_000;
 const CHECK_EVERY_TICKS = 2;
 const CHECKS_PER_TICK = 30;
 const RECHECKS_PER_TICK = 6;
-const PUSHES_PER_TICK = 13;
+const SENDS_PER_TICK = 13;
+const PUSHES_PER_TICK = 10;
 const PARALLEL = 5;
 const MAX_BACKOFF_MS = 5 * 60_000;
 const MAX_WATCHES = 10;
 const MAX_CLASSES = 1500;
+/** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
+const EMAILS_PER_DAY = 290;
+const CONFIRMATIONS_PER_DAY = 80;
 /** An alert older than this is dropped: the seat is most likely gone. */
 const ALERT_LIFE_MS = 15 * 60_000;
 const DEAD_DEVICE_MS = 30 * 86_400_000;
+const UNCONFIRMED_MS = 2 * 86_400_000;
+const IDLE_EMAIL_MS = 30 * 86_400_000;
 
 interface Tracked {
   section: Section;
@@ -47,9 +56,10 @@ class HttpError extends Error {
 /**
  * visitor: a browser's first visit ever. visit: its first visit that day.
  * student: a browser that started watching something. watch: one class added to one list.
+ * email: any email sent. confirmation: one asking someone to confirm their address.
  * opening: a class seen going from full to open. alert: one notification accepted for delivery.
  */
-type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert";
+type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert" | "email" | "confirmation";
 
 /** Arizona stays on UTC-7 all year. */
 const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().slice(0, 10);
@@ -94,6 +104,14 @@ export class Watcher extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS watches (class TEXT, device TEXT, PRIMARY KEY (class, device)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS watches_by_device ON watches (device);
         CREATE TABLE IF NOT EXISTS classes (id TEXT PRIMARY KEY, section TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS emails (
+          device TEXT PRIMARY KEY, address TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
+          confirmed INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS email_outbox (
+          id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
+          created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS outbox (
           id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
           created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
@@ -120,7 +138,8 @@ export class Watcher extends DurableObject<Env> {
   // ---- The clock ----
 
   async ensureRunning() {
-    const idle = !this.tracked.size && !this.pendingAlerts(1).length;
+    if (Date.now() - this.lastCleanup > 3_600_000) this.cleanUp(Date.now());
+    const idle = !this.tracked.size && !this.anythingToSend();
     if (!idle && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 500);
   }
 
@@ -172,7 +191,7 @@ export class Watcher extends DurableObject<Env> {
     await this.deliver();
 
     if (due.length) this.failures = failed * 2 > due.length ? this.failures + 1 : 0;
-    if (!this.tracked.size && !this.pendingAlerts(1).length) await this.ctx.storage.deleteAlarm();
+    if (!this.tracked.size && !this.anythingToSend()) await this.ctx.storage.deleteAlarm();
     else if (this.failures) {
       const wait = Math.min(this.tick * 2 ** this.failures, MAX_BACKOFF_MS);
       await this.ctx.storage.setAlarm(Date.now() + wait);
@@ -227,6 +246,29 @@ export class Watcher extends DurableObject<Env> {
       Date.now(),
       id,
     );
+    if (!mailReady(this.env)) return;
+    this.sql.exec(
+      `INSERT INTO email_outbox (device, message, created)
+       SELECT w.device, ?, ? FROM watches w JOIN emails e ON e.device = w.device
+       WHERE w.class = ? AND e.confirmed = 1`,
+      message,
+      Date.now(),
+      id,
+    );
+  }
+
+  private anythingToSend() {
+    return this.pendingAlerts(1).length > 0 || this.pendingEmails(1).length > 0;
+  }
+
+  private pendingEmails(limit: number) {
+    return this.sql
+      .exec<{ id: number; message: string; created: number; address: string | null; token: string | null }>(
+        `SELECT o.id, o.message, o.created, e.address, e.token
+         FROM email_outbox o LEFT JOIN emails e ON e.device = o.device AND e.confirmed = 1 ORDER BY o.tries, o.id LIMIT ?`,
+        limit,
+      )
+      .toArray();
   }
 
   private pendingAlerts(limit: number) {
@@ -240,7 +282,24 @@ export class Watcher extends DurableObject<Env> {
   }
 
   private async deliver() {
-    await inParallel(this.pendingAlerts(PUSHES_PER_TICK), async (a) => {
+    const pushes = this.pendingAlerts(PUSHES_PER_TICK);
+    await inParallel(this.pendingEmails(SENDS_PER_TICK - pushes.length), async (m) => {
+      const stale = Date.now() - m.created > ALERT_LIFE_MS;
+      let result: SendResult = "rejected";
+      if (!stale && m.address && m.token) {
+        const { title, body, url } = JSON.parse(m.message);
+        result = await this.email(
+          m.address,
+          m.token,
+          title,
+          `${title}\n${body}\n\nOpen the class at ASU: ${url}\n\nThis doesn't hold the seat, so register soon if you still want it.`,
+        );
+      }
+      if (result === "retry") this.sql.exec("UPDATE email_outbox SET tries = tries + 1 WHERE id = ?", m.id);
+      else this.sql.exec("DELETE FROM email_outbox WHERE id = ?", m.id);
+      if (result === "sent") this.count("alert");
+    });
+    await inParallel(pushes, async (a) => {
       const stale = Date.now() - a.created > ALERT_LIFE_MS;
       const result = stale || !a.sub ? "rejected" : await this.push(a.device, JSON.parse(a.sub), a.message);
       if (result === "retry") this.sql.exec("UPDATE outbox SET tries = tries + 1 WHERE id = ?", a.id);
@@ -269,7 +328,69 @@ export class Watcher extends DurableObject<Env> {
     return result;
   }
 
+  // ---- Email ----
+
+  private async email(to: string, token: string, subject: string, text: string): Promise<SendResult> {
+    if (this.today("email") >= EMAILS_PER_DAY) return "rejected";
+    this.count("email"); // Counted first, so parallel sends can't pass the limit together.
+    const site = this.site();
+    return sendMail(this.env, {
+      to,
+      subject,
+      text,
+      stopUrl: `${site}/email?stop=${token}`,
+      oneClickStop: `${site}/api/email/stop?token=${token}`,
+    });
+  }
+
+  private site() {
+    return this.env.SITE_URL ?? this.origin;
+  }
+
+  private savedEmail(device: string) {
+    const row = this.sql
+      .exec<{ address: string; confirmed: number }>("SELECT address, confirmed FROM emails WHERE device = ?", device)
+      .toArray()[0];
+    return row ? { address: row.address, confirmed: row.confirmed === 1 } : null;
+  }
+
+  private async addEmail(device: string, value: unknown) {
+    if (!mailReady(this.env)) throw new HttpError(404, "Email alerts aren't available.");
+    const address = cleanEmail(value);
+    if (!address) throw new HttpError(400, "Enter an email address like name@asu.edu.");
+    const saved = this.savedEmail(device);
+    if (saved?.confirmed && saved.address === address) return;
+    if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY || this.today("email") >= EMAILS_PER_DAY) {
+      throw new HttpError(503, "Email signups are full for today. Try again tomorrow. Browser notifications still work.");
+    }
+    const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    this.count("confirmation");
+    const result = await this.email(
+      address,
+      token,
+      "Confirm your Seat Scout alerts",
+      `Someone, hopefully you, asked Seat Scout to email this address when an ASU class opens.\n\nConfirm: ${this.site()}/email?confirm=${token}\n\nIf it wasn't you, ignore this message and you won't get any more.`,
+    );
+    if (result !== "sent") throw new HttpError(502, "The confirmation email couldn't be sent. Check the address, or try again later.");
+    this.sql.exec("INSERT OR IGNORE INTO devices (id) VALUES (?)", device);
+    this.sql.exec(
+      "INSERT OR REPLACE INTO emails (device, address, token, confirmed, created) VALUES (?, ?, ?, 0, ?)",
+      device,
+      address,
+      token,
+      Date.now(),
+    );
+  }
+
   // ---- Anonymous totals ----
+
+  private today(name: Count) {
+    return (
+      this.sql
+        .exec<{ n: number }>("SELECT n FROM counts WHERE day = ? AND name = ?", arizonaDay(Date.now()), name)
+        .toArray()[0]?.n ?? 0
+    );
+  }
 
   private count(name: Count) {
     this.sql.exec(
@@ -317,8 +438,16 @@ export class Watcher extends DurableObject<Env> {
         this.dropIfUnwatched(id);
       }
     }
+    this.sql.exec("DELETE FROM emails WHERE confirmed = 0 AND created < ?", now - UNCONFIRMED_MS);
+    this.sql.exec(
+      "DELETE FROM emails WHERE created < ? AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.device = emails.device)",
+      now - IDLE_EMAIL_MS,
+    );
     const dead = this.sql
-      .exec<{ id: string }>("SELECT id FROM devices WHERE lost_at < ?", now - DEAD_DEVICE_MS)
+      .exec<{ id: string }>(
+        "SELECT id FROM devices WHERE lost_at < ? AND id NOT IN (SELECT device FROM emails WHERE confirmed = 1)",
+        now - DEAD_DEVICE_MS,
+      )
       .toArray();
     for (const { id } of dead) {
       const classes = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ?", id).toArray();
@@ -352,7 +481,7 @@ export class Watcher extends DurableObject<Env> {
   }
 
   private async route(req: Request, url: URL): Promise<unknown> {
-    if (url.origin !== this.origin && url.protocol === "https:") {
+    if (url.origin !== this.origin && (url.protocol === "https:" || this.env.DEV_PUSH_ORIGIN)) {
       this.origin = url.origin;
       this.saveSetting("origin", url.origin);
       this.tokens.clear();
@@ -362,7 +491,7 @@ export class Watcher extends DurableObject<Env> {
 
     switch (route) {
       case "GET /api/config":
-        return { pushKey: this.vapid.publicKey, terms: await this.getTerms(), maxWatches: MAX_WATCHES };
+        return { pushKey: this.vapid.publicKey, terms: await this.getTerms(), email: mailReady(this.env) };
 
       case "GET /api/stats":
         return this.stats();
@@ -409,6 +538,33 @@ export class Watcher extends DurableObject<Env> {
         return { ok: true };
       }
 
+      case "PUT /api/email": {
+        this.limit(`email ${ip}`, 5);
+        const id = this.device(req);
+        await this.addEmail(id, (await this.json(req)).address);
+        return this.state(id);
+      }
+
+      case "DELETE /api/email": {
+        const id = this.device(req);
+        this.sql.exec("DELETE FROM emails WHERE device = ?", id);
+        return this.state(id);
+      }
+
+      case "POST /api/email/confirm": {
+        this.limit(ip, 40);
+        const token = url.searchParams.get("token") ?? "";
+        if (!this.sql.exec("UPDATE emails SET confirmed = 1 WHERE token = ?", token).rowsWritten) {
+          throw new HttpError(404, "This link has expired or was replaced by a newer one. Add your email again on Seat Scout.");
+        }
+        return { ok: true };
+      }
+
+      case "POST /api/email/stop":
+        // Also called by mail apps' own unsubscribe buttons. Succeeds even if the address is already gone.
+        this.sql.exec("DELETE FROM emails WHERE token = ?", url.searchParams.get("token") ?? "");
+        return { ok: true };
+
       case "POST /api/test": {
         this.limit(`test ${ip}`, 5);
         const id = this.device(req);
@@ -443,6 +599,7 @@ export class Watcher extends DurableObject<Env> {
     const rows = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ?", device).toArray();
     return {
       alertsOn: this.subscription(device) !== null,
+      email: this.savedEmail(device),
       asuDown: this.failures > 1,
       lastGoodCheck: this.lastGoodCheck || null,
       now: Date.now(),
@@ -459,7 +616,9 @@ export class Watcher extends DurableObject<Env> {
     if (typeof term !== "string" || typeof nbr !== "string" || !/^\d{4}$/.test(term) || !/^\d{5}$/.test(nbr)) {
       throw new HttpError(400, "That isn't a class number.");
     }
-    if (!this.subscription(device)) throw new HttpError(409, "Turn on notifications first.");
+    if (!this.subscription(device) && !this.savedEmail(device)?.confirmed) {
+      throw new HttpError(409, "Turn on notifications or confirm your email first.");
+    }
 
     const id = keyOf(term, nbr);
     const section = this.tracked.get(id)?.section ?? (await readSection(this.env.ASU_API, term, nbr));
@@ -509,7 +668,8 @@ export class Watcher extends DurableObject<Env> {
       this.searches.set(key, hit);
       hit.result.catch(() => this.searches.delete(key));
     }
-    return hit.result;
+    const { sections, total } = await hit.result;
+    return { total, sections: sections.map((s) => ({ ...s, link: asuLink(s.term, s.nbr) })) };
   }
 
   /** The random id a browser made for itself. It is the only thing that links a person to a list. */

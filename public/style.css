@@ -133,6 +133,8 @@ td .flag{display:block;font-size:15px;font-weight:600}
 .phones ol{padding-left:22px;display:grid;gap:8px}
 .phones li{padding-left:4px}.phones li::marker{font-weight:700;color:var(--accent)}
 .phones svg{vertical-align:-3px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+html[data-samsung] .samsung,html:not([data-samsung]) .chrome{display:grid;gap:10px}
+html:not([data-samsung]) .samsung,html[data-samsung] .chrome{display:none}
 #install-now{display:grid;gap:10px;justify-items:start}
 @media(display-mode:standalone){#install,.get{display:none!important}}
 #faq{gap:0}#faq h2{margin-bottom:2px}

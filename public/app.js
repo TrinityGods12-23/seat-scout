@@ -77,8 +77,8 @@ async function busy(button, label, work, fail = (m) => say(m, true)) {
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 // An app installed from Samsung Internet never shows the notification question, and the request never finishes.
-// It does share the browser's own answer, so allowing notifications there works for both.
 const samsungApp = installed && /SamsungBrowser/.test(navigator.userAgent);
+const samsungHelp = "If you installed Seat Scout from Samsung Internet before, remove that app first, because it stops alerts here too. Then tap the three lines at the bottom right, Settings, and allow this site under Notifications, which may be inside Sites and downloads. Then come back here.";
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 let config = null;
@@ -122,6 +122,7 @@ async function subscribe() {
 
 let asking = null;
 let unanswered = false;
+let dismissed = false; // The question closed without a yes or no, or the browser never drew it.
 
 /** Asks once, and waits only so long: some phones never show the question. A late answer still counts. */
 function askPermission() {
@@ -129,11 +130,12 @@ function askPermission() {
   asking ??= Notification.requestPermission().then((answer) => {
     if (unanswered && answer === "granted") connectPush().then(refresh).catch(() => {});
     unanswered = false;
+    dismissed = answer === "default";
     drawAlerts();
     return answer;
   }).finally(() => { asking = null; });
   return within(samsungApp || unanswered ? 3_000 : 10_000, asking, samsungApp
-    ? "This app can't ask about notifications. Turn them on in Samsung Internet first. The steps are under Notification."
+    ? "This app can't turn on notifications. See Notification above for what to do."
     : "Notifications are still off. If your device is asking about them, tap Allow, then try again.").catch((e) => {
     if (e.late) unanswered = true;
     drawAlerts();
@@ -150,7 +152,7 @@ async function allowPush() {
   const answer = await askPermission();
   if (answer !== "granted") {
     drawAlerts();
-    throw new Error("Seat Scout can't alert you until notifications are allowed.");
+    throw new Error("Seat Scout can't alert you until notifications are allowed. See Notification above.");
   }
   await connectPush();
   drawAlerts();
@@ -189,12 +191,16 @@ function drawAlerts() {
   } else if (Notification.permission === "denied") {
     text = installed
       ? "Notifications are blocked. Allow them in your phone's settings, under Apps, Seat Scout, Notifications. If they're on there, allow them for this site in your browser too. Then come back here."
+      : /SamsungBrowser/.test(navigator.userAgent) ? `Notifications are blocked. ${samsungHelp}`
       : "Notifications are blocked. Allow them for Seat Scout in the site settings next to the address bar, or in your phone's notification settings. Then reload this page.";
+  } else if (dismissed && !state.alertsOn) {
+    text = `Your browser hasn't allowed notifications yet. Tap the button to be asked again. ${/SamsungBrowser/.test(navigator.userAgent) ? `Don't see a question? ${samsungHelp}` : ""}`;
+    turnOn = true;
   } else if (state.alertsOn) {
     text = "On for this device.";
     warn = false;
   } else if (samsungApp && Notification.permission === "default") {
-    text = "Off. This app can't ask about notifications, but your browser can. Open myseatscout.pages.dev in Samsung Internet, tap Turn on notifications, and tap Allow. Then come back here.";
+    text = "This installed app can't turn on notifications. Remove it, open myseatscout.pages.dev in Samsung Internet, and follow the steps there to add an icon that can.";
   } else if (unanswered) {
     text = `Off for this device. If it's asking about notifications, tap Allow. ${installed
       ? "If you don't see a question, open myseatscout.pages.dev in the browser you installed this app from, turn on notifications there, and come back here."
@@ -242,7 +248,7 @@ function emailError(text = "") {
 
 // ---- Installing: Android browsers can offer it as one button ----
 
-if (/Android/.test(navigator.userAgent)) {
+if (/Android/.test(navigator.userAgent) && !/SamsungBrowser/.test(navigator.userAgent)) {
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     $("install-now").hidden = false;

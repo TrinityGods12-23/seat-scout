@@ -9,6 +9,13 @@
     root.dataset.theme = dark ? "dark" : "light";
     document.getElementById("theme")?.setAttribute("aria-checked", String(dark));
   };
+  // Samsung Internet's installed apps set off a Play Protect warning and can't ask about notifications.
+  // With this manifest it adds a plain Home screen icon instead, which opens in the browser, where both are fine.
+  if (/SamsungBrowser/.test(navigator.userAgent) && !matchMedia("(display-mode: standalone)").matches) {
+    root.dataset.samsung = "";
+    const link = document.querySelector("link[rel=manifest]");
+    if (link) link.href = "/samsung.webmanifest";
+  }
   apply();
   system.addEventListener("change", apply);
   addEventListener("DOMContentLoaded", () => {

@@ -132,6 +132,13 @@ export class Watcher extends DurableObject<Env> {
       if (!this.sql.exec("SELECT 1 FROM pragma_table_info('watches') WHERE name = 'want'").toArray().length) {
         this.sql.exec("ALTER TABLE watches ADD COLUMN want TEXT NOT NULL DEFAULT 'any'");
       }
+      // One fresh start before launch. The signing key stays, so browsers that allowed notifications keep working.
+      if (this.setting("reset") !== "2026-12-27") {
+        for (const table of ["devices", "counts", "classes_ever", "watches", "classes", "emails", "test_emails", "email_outbox", "outbox"]) {
+          this.sql.exec(`DELETE FROM ${table}`);
+        }
+        this.saveSetting("reset", "2026-12-27");
+      }
       const saved = this.setting("vapid");
       this.vapid = saved ? JSON.parse(saved) : await createVapidKeys();
       if (!saved) this.saveSetting("vapid", JSON.stringify(this.vapid));

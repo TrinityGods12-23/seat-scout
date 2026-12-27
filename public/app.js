@@ -577,10 +577,10 @@ async function loadConfig() {
 /** Counts this visit once a day. The dates stay in this browser; the server only adds one. */
 function countVisit() {
   const today = new Date().toLocaleDateString("en-CA");
-  const last = stored.get("visited");
+  const last = stored.get("seen");
   if (last === today || navigator.webdriver) return;
-  stored.set("visited", today);
-  if (stored.get("visited") !== today) return; // Storage is blocked, so every load would count again.
+  stored.set("seen", today);
+  if (stored.get("seen") !== today) return; // Storage is blocked, so every load would count again.
   api("POST", "/api/visit", { first: last === null }).catch(() => {});
 }
 

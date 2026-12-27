@@ -321,7 +321,7 @@ export class Watcher extends DurableObject<Env> {
     const host = new URL(sub.endpoint).origin;
     let token = this.tokens.get(host);
     if (!token || Date.now() - token.at > 6 * 3_600_000) {
-      token = { at: Date.now(), header: await vapidHeader(sub.endpoint, this.origin, this.vapid) };
+      token = { at: Date.now(), header: await vapidHeader(sub.endpoint, this.site(), this.vapid) };
       this.tokens.set(host, token);
     }
     const result = await send(sub, message, token.header);
@@ -491,7 +491,7 @@ export class Watcher extends DurableObject<Env> {
   }
 
   private async route(req: Request, url: URL): Promise<unknown> {
-    if (url.origin !== this.origin && (url.protocol === "https:" || this.env.DEV_PUSH_ORIGIN)) {
+    if (!this.env.SITE_URL && url.origin !== this.origin && (url.protocol === "https:" || this.env.DEV_PUSH_ORIGIN)) {
       this.origin = url.origin;
       this.saveSetting("origin", url.origin);
       this.tokens.clear();

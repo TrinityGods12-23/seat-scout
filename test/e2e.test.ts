@@ -38,9 +38,12 @@ const mock = createServer((req, res) => {
   }
   if (asuFails) return void res.writeHead(500).end();
   if (url.pathname === "/terms") {
-    return void res.end(JSON.stringify({ currentTerm: [{ value: "2271" }], fullList: [{ value: "2271", label: "Spring 2027" }, { value: "2267", label: "Fall 2026" }] }));
+    return void res.end(JSON.stringify({ currentTerm: [{ value: "2271" }], fullList: [{ value: "2274", label: "Summer 2027" }, { value: "2271", label: "Spring 2027" }, { value: "2267", label: "Fall 2026" }] }));
   }
   const nbr = url.searchParams.get("keywords") ?? "12440";
+  if (url.searchParams.get("term") === "2274") {
+    return void res.end(JSON.stringify({ classes: [asuRow({ nbr, term: "2274" })], total: { value: 1 } }));
+  }
   let now = taken;
   if (nbr === "12440") {
     checks++;
@@ -101,7 +104,11 @@ after(() => { if (app?.pid) process.kill(-app.pid); mock.close(); mock.closeAllC
 
 test("a full class opens and everyone watching hears about it once", async () => {
   const [a, b] = [browser(), browser()];
-  assert.deepEqual((await a.call("GET", "/api/config")).data.terms, [{ value: "2271", label: "Spring 2027" }]);
+  assert.deepEqual((await a.call("GET", "/api/config")).data.terms.map((t: any) => t.label), ["Spring 2027", "Summer 2027"]);
+  const both = (await a.call("GET", "/api/search?q=12440")).data;
+  assert.deepEqual(both.sections.map((s: any) => [s.term, s.nbr]), [["2274", "12440"], ["2271", "12440"]], "every open semester, newest first");
+  assert.match(both.sections[0].link, /term=2274$/);
+  assert.deepEqual((await a.call("GET", "/api/search?q=11111")).data.sections.map((s: any) => s.term), ["2274"], "ended sections are left out");
   assert.equal((await a.call("POST", "/api/watches", { term: "2271", nbr: "12440" })).status, 409, "needs notifications first");
   for (const x of [a, b]) {
     assert.equal((await x.call("PUT", "/api/device", x.sub())).status, 200);

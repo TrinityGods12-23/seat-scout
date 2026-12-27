@@ -201,6 +201,7 @@ function emailError(text = "") {
 
 const idOf = (s) => `${s.term}-${s.nbr}`;
 const termName = (value) => config?.terms.find((t) => t.value === value)?.label ?? "";
+const semesters = () => new Intl.ListFormat("en").format(config.terms.map((t) => t.label));
 const now = () => Date.now() + clockSkew;
 
 function ago(ms) {
@@ -231,14 +232,15 @@ function drawFound() {
   $("form").classList.toggle("picking", Boolean(found?.sections.length));
   drawWatchButton();
   if (!found) return;
-  const { sections, total, term, q } = found;
+  const { sections, more, q } = found;
+  const several = new Set(sections.map((s) => s.term)).size > 1;
   const watched = new Set(state.watches.map((w) => w.id));
   const title = sections[0]?.title ?? "";
   $("sections-table").hidden = !sections.length;
   $("results-title").textContent = sections.length ? `${sections[0].course} ${title}` : `No results for ${q}`;
   const notes = [];
-  if (!sections.length) notes.push(`ASU lists no such class for ${termName(term)}. Check the number and the semester.`);
-  if (total > sections.length) notes.push(`Showing ${sections.length} of ${total} sections. If yours is missing, search for its 5-digit class number.`);
+  if (!sections.length) notes.push(`ASU lists no such class for ${semesters()}. Check the number.`);
+  if (more) notes.push(`Showing the first ${sections.length} sections. If yours is missing, search for its 5-digit class number.`);
   if (sections.length > 1) notes.push("Select every section you'd take.");
   if (sections.some((s) => s.kind === "Laboratory" || s.kind === "Recitation")) notes.push("If the course has a lab or recitation, select the one you need too.");
   $("results-note").textContent = notes.join(" ");
@@ -252,7 +254,7 @@ function drawFound() {
     box.setAttribute("aria-label", `${s.course}, class ${s.nbr}`);
     const line = el("tr", { className: off ? "off" : picked.has(id) ? "can on" : "can" },
       el("td", {}, box),
-      el("td", {}, el("strong", {}, s.nbr), small(s.kind), small(s.title !== title ? s.title : "")),
+      el("td", {}, el("strong", {}, s.nbr), small(s.kind), small(several ? termName(s.term) : ""), small(s.title !== title ? s.title : "")),
       el("td", {}, s.instructor),
       el("td", {}, s.when || s.where, small(s.when ? s.where : ""), small(s.dates)),
       el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), small(s.open && s.reserved ? "Some reserved" : "")),
@@ -325,12 +327,11 @@ const isClassNumber = (text) => /^\d{5}$/.test(text);
 
 async function findSections() {
   if (!config) await loadConfig();
-  const term = $("term").value;
   const q = $("q").value.trim().toUpperCase();
-  stored.set("term", term);
-  const result = await api("GET", `/api/search?${new URLSearchParams({ term, q })}`);
+  const result = await api("GET", `/api/search?${new URLSearchParams({ q })}`);
+  setTerms(result.terms);
   picked.clear();
-  found = { ...result, term, q };
+  found = { ...result, q };
   // One match is what they were looking for, so select it.
   if (result.sections.length === 1) picked.add(idOf(result.sections[0]));
   drawFound();
@@ -354,10 +355,18 @@ $("watch").addEventListener("click", () => {
       if (found.sections.length) say("Now select your section above.");
     }, fieldError);
   }
-  const wanted = direct ? [{ term: $("term").value, nbr: typed }] : found.sections.filter((s) => picked.has(idOf(s)));
+  let wanted = direct ? [] : found.sections.filter((s) => picked.has(idOf(s)));
   busy($("watch"), "Adding", async () => {
     // Someone with a confirmed email can go on without browser notifications.
     await allowPush().catch((e) => { if (!state.email?.confirmed) throw e; });
+    if (direct && config.terms.length === 1) wanted = [{ term: config.terms[0].value, nbr: typed }];
+    else if (direct) {
+      // ASU reuses class numbers, so the same one can be in two semesters.
+      await findSections();
+      if (!found.sections.length) return;
+      if (found.sections.length > 1) return say("That number is used in more than one semester. Select yours above.");
+      wanted = found.sections;
+    }
     try {
       for (const { term, nbr } of wanted) {
         setState(await api("POST", "/api/watches", { term, nbr }));
@@ -400,11 +409,15 @@ async function refresh() {
   setState(await api("GET", "/api/state"));
 }
 
+/** ASU decides which semesters are open, so the site moves to a new one by itself. */
+function setTerms(terms) {
+  config.terms = terms;
+  $("semester").textContent = `Searches ${semesters()}.`;
+}
+
 async function loadConfig() {
   config = await api("GET", "/api/config");
-  const last = stored.get("term");
-  $("term").disabled = false;
-  $("term").replaceChildren(...config.terms.map((t) => el("option", { value: t.value, selected: t.value === last }, t.label)));
+  setTerms(config.terms);
 }
 
 /** Counts this visit once a day. The dates stay in this browser; the server only adds one. */

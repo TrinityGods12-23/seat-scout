@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { AsuError, asuLink, openTerms, parseQuery, readSection, search, type Section, type Term } from "./asu.ts";
+import { AsuError, asuLink, openTerms, parseQuery, readSection, search, type Query, type Section, type Term } from "./asu.ts";
 import { cleanEmail, mailReady, sendMail, type MailEnv } from "./mail.ts";
 import { createVapidKeys, send, validSubscription, vapidHeader, type SendResult, type Subscription, type VapidKeys } from "./push.ts";
 
@@ -28,6 +28,7 @@ const PUSHES_PER_TICK = 10;
 const PARALLEL = 5;
 const MAX_BACKOFF_MS = 5 * 60_000;
 const MAX_WATCHES = 10;
+const MAX_TERMS = 3;
 const MAX_CLASSES = 1500;
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
@@ -517,7 +518,7 @@ export class Watcher extends DurableObject<Env> {
 
       case "GET /api/search":
         this.limit(ip, 40);
-        return this.search(url.searchParams.get("term") ?? "", url.searchParams.get("q") ?? "");
+        return this.search(url.searchParams.get("q") ?? "");
 
       case "GET /api/state":
         return this.state(this.device(req));
@@ -660,7 +661,7 @@ export class Watcher extends DurableObject<Env> {
 
     const id = keyOf(term, nbr);
     const section = this.tracked.get(id)?.section ?? (await readSection(this.env.ASU_API, term, nbr));
-    if (!section) throw new HttpError(404, "ASU doesn't list that class number for this term.");
+    if (!section) throw new HttpError(404, "ASU doesn't list that class number for this semester.");
     if (section.cancelled) throw new HttpError(409, "ASU has cancelled this section.");
     if (section.closesAt !== null && section.closesAt < Date.now()) {
       throw new HttpError(409, "Registration for this section has already ended.");
@@ -692,11 +693,25 @@ export class Watcher extends DurableObject<Env> {
     return this.terms.list;
   }
 
-  private async search(term: string, q: string) {
+  /** Looks through every semester ASU has open, newest first, so nobody has to pick one. */
+  private async search(q: string) {
     const query = parseQuery(q);
     if (!query) throw new HttpError(400, "Enter a course like CSE 110, or a 5-digit class number.");
-    if (!/^\d{4}$/.test(term)) throw new HttpError(400, "Pick a term.");
 
+    const terms = (await this.getTerms()).slice(-MAX_TERMS).reverse();
+    const found = await Promise.all(terms.map((t) => this.searchTerm(t.value, query)));
+    const all = found.flatMap((f) => f.sections);
+    // Between semesters, the old one's sections would only be in the way.
+    const running = all.filter((s) => s.closesAt === null || s.closesAt >= Date.now());
+    const sections = terms.length > 1 && running.length ? running : all;
+    return {
+      terms,
+      more: found.some((f) => f.total > f.sections.length),
+      sections: sections.map((s) => ({ ...s, link: asuLink(s.term, s.nbr) })),
+    };
+  }
+
+  private searchTerm(term: string, query: Query) {
     const now = Date.now();
     for (const [k, v] of this.searches) if (now - v.at > 20_000) this.searches.delete(k);
     const key = `${term} ${JSON.stringify(query)}`;
@@ -706,8 +721,7 @@ export class Watcher extends DurableObject<Env> {
       this.searches.set(key, hit);
       hit.result.catch(() => this.searches.delete(key));
     }
-    const { sections, total } = await hit.result;
-    return { total, sections: sections.map((s) => ({ ...s, link: asuLink(s.term, s.nbr) })) };
+    return hit.result;
   }
 
   /** The random id a browser made for itself. It is the only thing that links a person to a list. */

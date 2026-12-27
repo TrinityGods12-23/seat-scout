@@ -77,7 +77,8 @@ async function busy(button, label, work, fail = (m) => say(m, true)) {
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 // An app installed from Samsung Internet never shows the notification question, and the request never finishes.
-const samsungApp = installed && /SamsungBrowser/.test(navigator.userAgent);
+const samsung = /SamsungBrowser/.test(navigator.userAgent);
+const samsungApp = installed && samsung;
 const samsungHelp = "If you installed Seat Scout from Samsung Internet before, remove that app first, because it stops alerts here too. Then tap the three lines at the bottom right, Settings, and allow this site under Notifications, which may be inside Sites and downloads. Then come back here.";
 const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
@@ -193,16 +194,16 @@ function drawAlerts() {
   } else if (Notification.permission === "denied") {
     text = installed
       ? "Notifications are blocked. Allow them in your phone's settings, under Apps, Seat Scout, Notifications. If they're on there, allow them for this site in your browser too. Then come back here."
-      : /SamsungBrowser/.test(navigator.userAgent) ? `Notifications are blocked. ${samsungHelp}`
+      : samsung ? `Notifications are blocked. ${samsungHelp}`
       : "Notifications are blocked. Allow them for Seat Scout in the site settings next to the address bar, or in your phone's notification settings. Then reload this page.";
   } else if (dismissed && !state.alertsOn) {
-    text = `Your browser hasn't allowed notifications yet. Tap the button to be asked again. ${/SamsungBrowser/.test(navigator.userAgent) ? `Don't see a question? ${samsungHelp}` : ""}`;
+    text = `Your browser hasn't allowed notifications yet. Tap the button to be asked again. ${samsung ? `Don't see a question? ${samsungHelp}` : ""}`;
     turnOn = true;
   } else if (state.alertsOn) {
     text = "On for this device.";
     warn = false;
   } else if (samsungApp && Notification.permission === "default") {
-    text = "This installed app can't turn on notifications. Remove it, open myseatscout.pages.dev in Samsung Internet, and follow the steps there to add an icon that can.";
+    text = "This installed app can't turn on notifications. Remove it, open myseatscout.pages.dev in Chrome, and install it from there.";
   } else if (unanswered) {
     text = `Off for this device. If it's asking about notifications, tap Allow. ${installed
       ? "If you don't see a question, open myseatscout.pages.dev in the browser you installed this app from, turn on notifications there, and come back here."
@@ -250,22 +251,43 @@ function emailError(text = "") {
 
 // ---- Installing: Android browsers can offer it as one button ----
 
-if (/Android/.test(navigator.userAgent) && !/SamsungBrowser/.test(navigator.userAgent)) {
+if (samsung && !installed) {
+  // Samsung Internet's own installed apps can't send alerts, so hand over to Chrome. Without Chrome, this opens its store page.
+  const store = encodeURIComponent("https://play.google.com/store/apps/details?id=com.android.chrome");
+  $("to-chrome-go").href = `intent://${location.host}/?install#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${store};end`;
+  $("to-chrome-go").onclick = () => {
+    $("to-chrome-hint").textContent = `If Chrome didn't open, open it yourself and go to ${location.host}.`;
+  };
+  $("to-chrome").hidden = false;
+} else if (/Android/.test(navigator.userAgent)) {
+  let offer = null;
   addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
+    offer = e;
     $("install-now").hidden = false;
-    $("install-go").onclick = async () => {
-      // Asking before installing matters: some installed apps can't ask by themselves.
-      await Promise.resolve(canPush && allowPush()).catch(() => {});
-      try {
-        await e.prompt();
-        $("install-now").hidden = true; // The browser lets each offer be used once.
-      } catch {
-        $("install-go").textContent = "Tap again to install"; // The answer took so long that the first tap no longer counts.
-      }
-    };
   });
+  // Chrome makes its offer late, or not at all if the app is already there, so the button doesn't wait for it.
+  if (/Chrome\//.test(navigator.userAgent)) $("install-now").hidden = false;
+  $("install-go").onclick = async () => {
+    // Asking before installing matters: some installed apps can't ask by themselves.
+    await Promise.resolve(canPush && allowPush()).catch(() => {});
+    if (!offer) {
+      $("install-hint").textContent = "Your browser isn't offering to install it right now. Check whether Seat Scout is already in your apps. If it isn't, follow these steps:";
+      return;
+    }
+    try {
+      await offer.prompt();
+      offer = null; // The browser lets each offer be used once.
+    } catch {
+      $("install-go").textContent = "Tap again to install"; // The answer took so long that the first tap no longer counts.
+    }
+  };
   addEventListener("appinstalled", () => ($("install-now").hidden = true));
+}
+// The button in Samsung Internet opens this address in Chrome.
+if (new URLSearchParams(location.search).has("install")) {
+  history.replaceState(null, "", "/#install");
+  $("install").scrollIntoView();
 }
 
 // ---- Drawing ----

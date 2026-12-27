@@ -125,8 +125,7 @@
       </div>
       <div>
         <h3>Android</h3>
-        <div class="chrome">
-        <div id="install-now" hidden><button type="button" id="install-go">Install Seat Scout</button><p class="hint">Or follow these steps:</p></div>
+        <div id="install-now" hidden><button type="button" id="install-go" class="primary">Install Seat Scout</button><p class="hint" id="install-hint" aria-live="polite">Or follow these steps:</p></div>
         <ol>
           <li>Open Seat Scout in <strong>Chrome</strong>.</li>
           <li>Tap <strong>Turn on notifications</strong> in the form above, then <strong>Allow</strong>. Do this before you install.</li>
@@ -135,17 +134,12 @@
           <li>Tap <strong>Install</strong> to confirm.</li>
           <li>Open Seat Scout from its new icon and add your classes.</li>
         </ol>
-        <p class="hint">Do you use Samsung Internet? Open this page there to see its steps.</p>
-        </div>
-        <div class="samsung">
-        <ol>
-          <li>Tap the <strong>three lines</strong> <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg> at the bottom right.</li>
-          <li>Tap <strong>Add page to</strong>, then <strong>Home screen</strong>.</li>
-          <li>Tap <strong>Add</strong>.</li>
-          <li>Open Seat Scout from its new icon and tap <strong>Turn on notifications</strong>, then <strong>Allow</strong>.</li>
-        </ol>
-        <p class="hint">The icon opens Seat Scout in Samsung Internet. If you installed the app from Samsung Internet before, remove it first. It stops alerts in the browser too.</p>
-        </div>
+      </div>
+      <div class="samsung">
+        <h3>Samsung Internet</h3>
+        <div id="to-chrome" hidden><a class="button primary" id="to-chrome-go">Open in Chrome to install</a><p class="hint" id="to-chrome-hint" aria-live="polite"></p></div>
+        <p>Samsung Internet can't install Seat Scout as an app that sends alerts, so install it from Chrome. You only do it once.</p>
+        <p>Just want a browser shortcut? Tap the <strong>three lines</strong>, <strong>Add page to</strong>, then <strong>Home screen</strong>.</p>
       </div>
     </div>
   </section>
@@ -171,6 +165,7 @@
         <li>On a laptop, it was awake and the browser was running.</li>
       </ul></details>
     <details><summary>Why doesn't it work on my iPhone or iPad?</summary><p>Apple allows notifications only from the Home Screen. <a href="#install">Install Seat Scout</a>, then open it from its new icon and add your classes there.</p></details>
+    <details><summary>Can I install Seat Scout from Samsung Internet?</summary><p>Only as a browser shortcut, using Add page to. To get the real app with alerts, <a href="#install">install it from Chrome</a>. If you already installed the app from Samsung Internet, remove it first, because it stops alerts in that browser too.</p></details>
     <details><summary>I set it up on my phone. Why is my laptop quiet?</summary><p>Each device and browser has its own list. Open Seat Scout on the other one and add your classes there too.</p></details>
     <details id="faq-email" hidden><summary>Why didn't I get an email?</summary><p>Emails start only after you open the link we send and press Confirm. Check your spam folder for both the link and the alerts. We can send only a limited number of emails a day, so keep notifications on as well if you can.</p></details>
     <details><summary>The class has open seats. Why wasn't I told?</summary><p>We alert you when a class goes from full to open. If it already had open seats when you added it, you'll hear only if it fills up and opens again.</p></details>

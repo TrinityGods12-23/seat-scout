@@ -1,5 +1,5 @@
 // A row trimmed from a real ASU response (CSE 100, Spring 2026).
-export function asuRow(over: { term?: string; nbr?: string; cap?: number; taken?: number; reserved?: string; deadline?: string; status?: string } = {}) {
+export function asuRow(over: { term?: string; nbr?: string; cap?: number; taken?: number; reserved?: string; deadline?: string; status?: string; groups?: [cap: number, taken: number][] } = {}) {
   return {
     CLAS: {
       STRM: over.term ?? "2271", CLASSNBR: over.nbr ?? "12440", SUBJECT: "CSE", CATALOGNBR: "100",
@@ -11,6 +11,7 @@ export function asuRow(over: { term?: string; nbr?: string; cap?: number; taken?
     },
     DAYLIST: ["T Th"],
     LOCATIONBUILDING: [{ NAME: "Tempe - PSH152" }],
+    reservedSeatsInfo: over.groups?.map(([ENRL_CAP, ENRL_TOT], i) => ({ ENRL_CAP, ENRL_TOT, RSRV_CAP_NBR: 101 + i })),
     seatInfo: { ENRL_CAP: over.cap ?? 125, ENRL_TOT: over.taken ?? 71 },
   };
 }

@@ -103,6 +103,9 @@ td .flag{display:block;font-size:15px;font-weight:600}
 #results{display:grid;gap:4px}
 #results .head{flex-wrap:nowrap}#results-close{flex:none}
 #results h2:focus{outline:0}
+.want{display:block;font-size:15px;color:var(--soft);margin-top:4px;max-width:230px;white-space:normal}
+.want select{height:38px;font-size:15px;margin-top:2px;padding:0 8px}
+#used{font-size:15px;font-weight:400;color:var(--soft);margin-left:6px}
 .choose{margin-top:6px}
 .choose th:first-child,.choose td:first-child{width:34px;padding-right:0}
 .choose tr.can{cursor:pointer}
@@ -185,6 +188,6 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:15px;padding
   .mine td:nth-child(3){align-self:start}
   .mine td:nth-child(4){order:2;margin-right:auto;min-width:9.5em} /* Fits "Checked 59 sec ago", so the row keeps its shape while the time counts up. */
   .mine td:nth-child(5){order:3}
-  .mine td.ago::before{content:"Checked "}
+  .mine td.ago:not([data-at=""])::before{content:"Checked "}
 }
 @media(max-width:400px){nav{gap:16px}nav a{font-size:15px}}

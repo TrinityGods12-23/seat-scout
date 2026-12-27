@@ -15,9 +15,30 @@ export interface Section {
   cap: number;
   /** ASU holds some of the seats for particular groups of students. */
   reserved: boolean;
+  /** How many of the open seats are held that way. */
+  held: number;
   cancelled: boolean;
   /** When registration for this section ends (ms), or null if ASU gives no date. */
   closesAt: number | null;
+}
+
+/** Which seats someone wants to hear about. */
+export const WANTS = ["any", "general", "reserved"] as const;
+export type Want = (typeof WANTS)[number];
+
+/**
+ * True when seats of the wanted kind went from none to some. With "any", that is either kind, so someone
+ * still hears about an unreserved seat in a class where only reserved ones were open.
+ * If a class stops reserving seats, everyone watching it simply hears about any seat.
+ */
+export function newlyOpen(before: Section, now: Section, want: Want): boolean {
+  const kinds = (s: Section): number[] => {
+    // Setting some already open seats aside for a group isn't an opening.
+    if (want === "any") return before.reserved ? [s.open - s.held, s.held] : [s.open];
+    return [!s.reserved ? s.open : want === "reserved" ? s.held : s.open - s.held];
+  };
+  const old = kinds(before);
+  return kinds(now).some((n, i) => old[i] === 0 && n > 0);
 }
 
 export interface Term {
@@ -102,6 +123,16 @@ export function endOfDay(value: unknown): number | null {
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3] + 1, 7) : null;
 }
 
+/**
+ * Open seats that ASU holds for particular students. Each group has its own size and count. Groups that ASU
+ * has closed stay listed with a size of 1 and more students than that, so they add nothing here.
+ */
+function heldSeats(groups: unknown, open: number): number {
+  if (!Array.isArray(groups)) return 0;
+  const free = groups.map((g) => Number(g?.ENRL_CAP) - Number(g?.ENRL_TOT)).filter((n) => n > 0);
+  return Math.min(open, free.reduce((a, b) => a + b, 0));
+}
+
 /** Returns null when a row lacks a usable live seat count, so it can never look "full" or "open". */
 export function toSection(row: any): Section | null {
   const c = row?.CLAS;
@@ -119,6 +150,9 @@ export function toSection(row: any): Section | null {
   const dates = Array.isArray(c.MEETINGDATES) ? list(c.MEETINGDATES[0]) : [];
   const cancelled = str(c.CLASSSTAT) !== "" && str(c.CLASSSTAT) !== "A";
 
+  const open = cancelled ? 0 : Math.max(0, cap - taken);
+  const reserved = c.HASACTIVERESERVEDSEATS === "Y";
+
   return {
     term: str(c.STRM),
     nbr: str(c.CLASSNBR),
@@ -129,9 +163,10 @@ export function toSection(row: any): Section | null {
     when: [...new Set(when)].join("; "),
     where: [...new Set(places.filter(Boolean))].join("; "),
     dates: dates.length === 2 ? `${dates[0]} to ${dates[1]}` : "",
-    open: cancelled ? 0 : Math.max(0, cap - taken),
+    open,
     cap,
-    reserved: c.HASACTIVERESERVEDSEATS === "Y",
+    reserved,
+    held: reserved ? heldSeats(row.reservedSeatsInfo, open) : 0,
     cancelled,
     closesAt: endOfDay(c.ENROLLDEADLINE) ?? endOfDay(c.ENDDATE),
   };

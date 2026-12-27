@@ -87,6 +87,7 @@ let state = { watches: [], alertsOn: false, email: null };
 let loaded = false;
 let found = null;
 const picked = new Set();
+const wants = new Map(); // Which seats to hear about, for sections picked but not added yet.
 let clockSkew = 0;
 
 function keyBytes(s) {
@@ -320,6 +321,39 @@ function seats(s) {
   return s.open ? status("open", `${s.open} of ${s.cap} open`) : status("full", "Full");
 }
 
+/** How the open seats of a class with reserved ones divide. ASU's numbers don't say who they are reserved for. */
+function reservedText(s) {
+  if (!s.reserved || s.cancelled) return [];
+  if (!s.open) return ["Has reserved seats"];
+  if (!s.held) return ["None reserved"];
+  if (s.held === s.open) return [s.open === 1 ? "Reserved" : "All reserved"];
+  return [`${s.held} reserved`, `${s.open - s.held} unreserved`];
+}
+
+let choosing = false;
+
+/** Which seats to hear about. Only classes with reserved seats have this choice. */
+function wantPicker(s, value, changed) {
+  const pick = el("select", {}, ...[["any", "Any seat"], ["general", "Unreserved seats only"], ["reserved", "Reserved seats only"]]
+    .map(([v, text]) => el("option", { value: v, selected: v === value }, text)));
+  // Redrawing the list would close a menu that is open.
+  for (const e of ["pointerdown", "keydown"]) pick.addEventListener(e, () => { choosing = true; });
+  for (const e of ["change", "blur"]) pick.addEventListener(e, () => { choosing = false; });
+  pick.addEventListener("change", () => changed(pick));
+  return el("label", { className: "want" }, "Alert me about", el("span", { className: "sr" }, ` ${s.course}, class ${s.nbr}`), pick);
+}
+
+/** For a watched class with seats open right now: what the next alert will be about. */
+function openNote(w) {
+  if (!w.open || w.cancelled) return "";
+  const held = w.held ?? 0;
+  const free = w.open - held;
+  if (!w.reserved || (w.want === "any" && held && free)) return "Open now. You'll be notified if it fills and reopens.";
+  if (w.want === "any") return held ? "Only reserved seats are open now. You'll be notified if any other seat opens." : "Open now. You'll be notified if a reserved seat opens too.";
+  if (w.want === "reserved") return held ? "Reserved seats are open now. You'll be notified if they fill and reopen." : "";
+  return free ? "Unreserved seats are open now. You'll be notified if they fill and reopen." : "";
+}
+
 function drawFound() {
   $("results").hidden = !found;
   $("form").classList.toggle("picking", Boolean(found?.sections.length));
@@ -345,21 +379,24 @@ function drawFound() {
     if (off) picked.delete(id);
     const box = el("input", { type: "checkbox", id: `pick-${id}`, disabled: off, checked: on || picked.has(id) });
     box.setAttribute("aria-label", `${s.course}, class ${s.nbr}`);
+    const choice = s.reserved && !off ? wantPicker(s, wants.get(id) ?? "any", (pick) => wants.set(id, pick.value)) : "";
+    if (choice) choice.hidden = !picked.has(id);
     const line = el("tr", { className: off ? "off" : picked.has(id) ? "can on" : "can" },
       el("td", {}, box),
       el("td", {}, el("strong", {}, s.nbr), small(s.kind), small(several ? termName(s.term) : ""), small(s.title !== title ? s.title : "")),
       el("td", {}, s.instructor),
-      el("td", {}, s.when || s.where, small(s.when ? s.where : ""), small(s.dates)),
-      el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), small(s.open && s.reserved ? "Some reserved" : "")),
+      el("td", {}, s.when || s.where, small(s.when ? s.where : ""), small(s.dates), choice),
+      el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), ...reservedText(s).map(small)),
       el("td", {}, asuPage(s)));
     if (!off) {
       box.addEventListener("change", () => {
         picked[box.checked ? "add" : "delete"](id);
         line.classList.toggle("on", box.checked);
+        if (choice) choice.hidden = !box.checked;
         say();
         drawWatchButton();
       });
-      line.addEventListener("click", (e) => { if (e.target !== box && !e.target.closest("a")) box.click(); });
+      line.addEventListener("click", (e) => { if (e.target !== box && !e.target.closest("a, label")) box.click(); });
     }
     return line;
   }));
@@ -373,6 +410,9 @@ function drawWatches() {
   $("empty").hidden = state.watches.length > 0;
   $("empty").textContent = "No active watches. Classes you watch will be listed here with their current status.";
   $("mine").hidden = !state.watches.length;
+  const n = state.watches.length;
+  // Lists from before the limit was lowered can be longer.
+  $("used").textContent = !state.limit ? "" : n > state.limit ? `${n} classes, limit for new ones is ${state.limit}` : `${n} of ${state.limit} classes`;
   $("watches").replaceChildren(...state.watches.map((w) => {
     const stop = el("button", { type: "button" }, "Stop");
     stop.setAttribute("aria-label", `Stop watching ${w.course}, class ${w.nbr}`);
@@ -382,6 +422,18 @@ function drawWatches() {
       drawFound();
       $("mine-title").focus();
     }));
+    const choice = w.reserved && !w.cancelled ? wantPicker(w, w.want, async (pick) => {
+      pick.disabled = true;
+      try {
+        setState(await api("PATCH", "/api/watches", { id: w.id, want: pick.value }));
+        say(`Saved for ${w.course}, class ${w.nbr}.`);
+      } catch (e) {
+        drawWatches(); // Shows the saved choice again.
+        say(e.message, true);
+      }
+      document.getElementById(`want-${w.id}`)?.focus();
+    }) : "";
+    if (choice) choice.querySelector("select").id = `want-${w.id}`;
     const checked = el("td", { className: "ago" });
     checked.dataset.at = w.checkedAt ?? "";
     return el("tr", {},
@@ -390,9 +442,9 @@ function drawWatches() {
         small([w.when || w.where, w.instructor].filter(Boolean).join(", ")),
         small(termName(w.term)),
         flag(w.unlisted ? "ASU no longer lists this class. Check that it wasn't cancelled." : ""),
-        flag(w.open && !w.cancelled ? "Open now. You'll be notified if it fills and reopens." : ""),
-        small(w.open && w.reserved ? "Some of these seats are reserved for certain students." : "")),
-      el("td", {}, w.checkedAt === null ? status("wait", "Checking") : seats(w)),
+        flag(w.checkedAt === null ? "" : openNote(w)),
+        choice),
+      el("td", {}, w.checkedAt === null ? status("wait", "Checking") : seats(w), ...(w.checkedAt === null ? [] : reservedText(w).map(small))),
       checked,
       el("td", {}, el("div", { className: "act" }, asuPage(w), stop)));
   }));
@@ -401,7 +453,7 @@ function drawWatches() {
 
 function drawTimes() {
   for (const cell of $("watches").querySelectorAll(".ago")) {
-    cell.textContent = cell.dataset.at ? ago(Number(cell.dataset.at)) : "not yet";
+    cell.textContent = cell.dataset.at ? ago(Number(cell.dataset.at)) : "Not yet checked";
   }
   $("pulse").textContent = !state.watches.length ? "" : state.asuDown ? "ASU's class search isn't responding. Still trying." : "";
 }
@@ -448,6 +500,10 @@ $("watch").addEventListener("click", () => {
       if (found.sections.length) say("Now select your section above.");
     }, fieldError);
   }
+  const room = Math.max(0, (state.limit ?? Infinity) - state.watches.length);
+  if (picked.size > room) {
+    return say(`You can watch up to ${state.limit} classes. ${room ? `You have room for ${room} more.` : "Stop watching one first."}`, true);
+  }
   let wanted = direct ? [] : found.sections.filter((s) => picked.has(idOf(s)));
   busy($("watch"), "Adding", async () => {
     // Someone with a confirmed email can go on without browser notifications.
@@ -465,7 +521,9 @@ $("watch").addEventListener("click", () => {
     }
     try {
       for (const { term, nbr } of wanted) {
-        setState(await api("POST", "/api/watches", { term, nbr }));
+        const want = wants.get(`${term}-${nbr}`);
+        setState(await api("POST", "/api/watches", { term, nbr, want }));
+        wants.delete(`${term}-${nbr}`);
         picked.delete(`${term}-${nbr}`);
       }
     } finally {
@@ -536,7 +594,7 @@ try {
   say(e.message, true);
 }
 await refresh().catch((e) => { if (!loaded) $("empty").textContent = e.message; });
-setInterval(() => { if (!document.hidden && (state.watches.length || state.email)) refresh().catch(() => {}); }, 30_000);
+setInterval(() => { if (!document.hidden && !choosing && (state.watches.length || state.email)) refresh().catch(() => {}); }, 30_000);
 setInterval(drawTimes, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh().catch(() => {}); });
 // Notifications can also be allowed or blocked in the browser's or phone's own settings while this page is open.

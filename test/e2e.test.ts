@@ -14,6 +14,7 @@ import { asuRow } from "./fixtures.ts";
 const APP = "http://127.0.0.1:8799";
 let taken = 125;
 let blip = false;
+let mixed: { taken: number; groups: [number, number][] } = { taken: 40, groups: [[20, 20]] };
 let asuFails = false;
 let checks = 0;
 let pushStatus: number[] = [];
@@ -43,6 +44,9 @@ const mock = createServer((req, res) => {
   const nbr = url.searchParams.get("keywords") ?? "12440";
   if (url.searchParams.get("term") === "2274") {
     return void res.end(JSON.stringify({ classes: [asuRow({ nbr, term: "2274" })], total: { value: 1 } }));
+  }
+  if (nbr === "22222") {
+    return void res.end(JSON.stringify({ classes: [asuRow({ nbr, cap: 40, reserved: "Y", ...mixed })], total: { value: 1 } }));
   }
   let now = taken;
   if (nbr === "12440") {
@@ -185,4 +189,35 @@ test("a full class opens and everyone watching hears about it once", async () =>
   assert.equal((await c.call("GET", "/api/state")).data.email, null, "unsubscribing deletes the address");
   for (const x of [a, b, c]) assert.equal((await x.call("DELETE", "/api/watches?id=2271-12440")).data.watches.length, 0);
   assert.equal((await a.call("GET", "/api/stats")).data.watchingNow, 0);
+});
+
+test("people hear only about the seats they asked for, in up to 8 classes", async () => {
+  const cls = { term: "2271", nbr: "22222" };
+  const people = { any: browser(), general: browser(), reserved: browser() };
+  for (const [want, x] of Object.entries(people)) {
+    await x.call("PUT", "/api/device", x.sub());
+    const { data } = await x.call("POST", "/api/watches", want === "general" ? cls : { ...cls, want });
+    assert.deepEqual([data.limit, data.watches[0].want], [8, want === "general" ? "any" : want]);
+  }
+  assert.equal((await people.general.call("PATCH", "/api/watches", { id: "2271-22222", want: "general" })).data.watches[0].want, "general");
+  assert.equal((await people.general.call("PATCH", "/api/watches", { id: "2271-22222", want: "x" })).status, 400);
+  const last = (x: ReturnType<typeof browser>) => x.decrypt(x.got().at(-1)!.body);
+
+  mixed = { taken: 38, groups: [[20, 18]] };
+  await until("reserved seats", () => people.any.got().length === 1 && people.reserved.got().length === 1);
+  assert.equal(last(people.any).title, "CSE 100 has 2 seats open");
+  assert.match(last(people.any).body, /All of them are reserved/);
+  assert.equal(last(people.reserved).title, "CSE 100 has 2 reserved seats open");
+
+  mixed = { taken: 37, groups: [[20, 18]] };
+  await until("an unreserved seat", () => people.any.got().length === 2 && people.general.got().length === 1);
+  assert.equal(last(people.general).title, "CSE 100 has 1 unreserved seat open");
+  assert.doesNotMatch(last(people.general).body, /eserved/);
+  assert.match(last(people.any).body, /2 of them are reserved/);
+  await new Promise((r) => setTimeout(r, 6000));
+  assert.deepEqual(Object.values(people).map((x) => x.got().length), [2, 1, 1], "no repeats");
+
+  for (let i = 1; i < 8; i++) assert.equal((await people.any.call("POST", "/api/watches", { term: "2271", nbr: `3000${i}` })).status, 200);
+  const over = await people.any.call("POST", "/api/watches", { term: "2271", nbr: "30008" });
+  assert.deepEqual([over.status, over.data.error], [409, "You can watch 8 classes at a time. Remove one first."]);
 });

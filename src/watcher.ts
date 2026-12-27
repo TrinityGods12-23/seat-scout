@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { AsuError, asuLink, openTerms, parseQuery, readSection, search, type Query, type Section, type Term } from "./asu.ts";
+import { AsuError, asuLink, newlyOpen, openTerms, parseQuery, readSection, search, WANTS, type Query, type Section, type Term, type Want } from "./asu.ts";
 import { cleanEmail, mailReady, sendMail, type MailEnv } from "./mail.ts";
 import { createVapidKeys, send, validSubscription, vapidHeader, type SendResult, type Subscription, type VapidKeys } from "./push.ts";
 
@@ -27,9 +27,12 @@ const SENDS_PER_TICK = 13;
 const PUSHES_PER_TICK = 10;
 const PARALLEL = 5;
 const MAX_BACKOFF_MS = 5 * 60_000;
-const MAX_WATCHES = 10;
+/** The page says this number too. Lists that were longer before the limit changed are kept. */
+const MAX_WATCHES = 8;
 const MAX_TERMS = 3;
-const MAX_CLASSES = 1500;
+/** The page promises that no class waits longer than this. The last half minute is left as a margin. */
+const LONGEST_WAIT_MS = 8 * 60_000;
+const MAX_CLASSES = CHECKS_PER_TICK * (LONGEST_WAIT_MS / TICK_MS - 2);
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
 const CONFIRMATIONS_PER_DAY = 80;
@@ -60,7 +63,7 @@ class HttpError extends Error {
  * visitor: a browser's first visit ever. visit: its first visit that day.
  * student: a browser that started watching something. watch: one class added to one list.
  * email: any email sent. confirmation: one asking someone to confirm their address.
- * opening: a class seen going from full to open. alert: one notification accepted for delivery.
+ * opening: wanted seats seen opening. alert: one notification accepted for delivery.
  */
 type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert" | "email" | "confirmation";
 
@@ -126,12 +129,18 @@ export class Watcher extends DurableObject<Env> {
           created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
         );
       `);
+      if (!this.sql.exec("SELECT 1 FROM pragma_table_info('watches') WHERE name = 'want'").toArray().length) {
+        this.sql.exec("ALTER TABLE watches ADD COLUMN want TEXT NOT NULL DEFAULT 'any'");
+      }
       const saved = this.setting("vapid");
       this.vapid = saved ? JSON.parse(saved) : await createVapidKeys();
       if (!saved) this.saveSetting("vapid", JSON.stringify(this.vapid));
       this.origin = this.setting("origin") ?? "";
       for (const row of this.sql.exec<{ id: string; section: string }>("SELECT id, section FROM classes")) {
-        this.tracked.set(row.id, { section: JSON.parse(row.section), checkedAt: 0, missing: 0 });
+        const section: Section = JSON.parse(row.section);
+        // Saved before reserved seats were counted. NaN matches neither "none" nor "some", so it can't cause an alert.
+        section.held ??= section.reserved && section.open ? NaN : 0;
+        this.tracked.set(row.id, { section, checkedAt: 0, missing: 0 });
       }
     });
   }
@@ -169,7 +178,7 @@ export class Watcher extends DurableObject<Env> {
     await inParallel(due, async (id) => {
       try {
         const now = await this.read(id);
-        if (now && this.isNewlyOpen(id, now)) opened.push(id);
+        if (now && this.whoHears(id, now).length) opened.push(id);
         else if (now) this.record(id, now);
       } catch (e) {
         failed++;
@@ -189,7 +198,9 @@ export class Watcher extends DurableObject<Env> {
       try {
         const now = await this.read(id);
         if (!now) return;
-        if (this.isNewlyOpen(id, now)) this.queueAlerts(id, now);
+        const wants = this.whoHears(id, now);
+        if (wants.length) this.count("opening");
+        for (const want of wants) this.queueAlerts(id, now, want);
         this.record(id, now);
       } catch {
         const t = this.tracked.get(id);
@@ -216,9 +227,13 @@ export class Watcher extends DurableObject<Env> {
     return now;
   }
 
-  private isNewlyOpen(id: string, now: Section) {
+  /** The choices, among the people watching this class, that the new reading is an opening for. */
+  private whoHears(id: string, now: Section): Want[] {
     const before = this.tracked.get(id)?.section;
-    return !!before && before.open === 0 && now.open > 0;
+    const wants = before ? WANTS.filter((want) => newlyOpen(before, now, want)) : [];
+    if (!wants.length) return wants;
+    const watched = this.sql.exec<{ want: string }>("SELECT DISTINCT want FROM watches WHERE class = ?", id).toArray();
+    return wants.filter((want) => watched.some((w) => w.want === want));
   }
 
   private record(id: string, now: Section) {
@@ -231,16 +246,22 @@ export class Watcher extends DurableObject<Env> {
 
   // ---- Alerts ----
 
-  private queueAlerts(id: string, s: Section) {
-    this.count("opening");
-    const seats = s.open === 1 ? "1 seat" : `${s.open} seats`;
+  private queueAlerts(id: string, s: Section, want: Want) {
+    const kind = s.reserved ? want : "any";
+    const n = kind === "any" ? s.open : kind === "reserved" ? s.held : s.open - s.held;
+    const seats = `${n} ${{ any: "", general: "unreserved ", reserved: "reserved " }[kind]}${n === 1 ? "seat" : "seats"}`;
+    const all = s.held === s.open;
     const message = JSON.stringify({
       title: `${s.course} has ${seats} open`,
       body: [
         `Class ${s.nbr}`,
         s.instructor,
         s.when,
-        s.reserved ? "Some seats are reserved, so check that you qualify" : "",
+        kind === "general" || !s.held
+          ? ""
+          : kind === "reserved" || (all && s.open === 1)
+            ? "Reserved for certain students, so check that you qualify"
+            : `${all ? "All" : s.held} of them are reserved for certain students, so check that you qualify`,
       ]
         .filter(Boolean)
         .join(", "),
@@ -250,19 +271,21 @@ export class Watcher extends DurableObject<Env> {
     this.sql.exec(
       `INSERT INTO outbox (device, message, created)
        SELECT w.device, ?, ? FROM watches w JOIN devices d ON d.id = w.device
-       WHERE w.class = ? AND d.sub IS NOT NULL`,
+       WHERE w.class = ? AND w.want = ? AND d.sub IS NOT NULL`,
       message,
       Date.now(),
       id,
+      want,
     );
     if (!mailReady(this.env)) return;
     this.sql.exec(
       `INSERT INTO email_outbox (device, message, created)
        SELECT w.device, ?, ? FROM watches w JOIN emails e ON e.device = w.device
-       WHERE w.class = ? AND e.confirmed = 1`,
+       WHERE w.class = ? AND w.want = ? AND e.confirmed = 1`,
       message,
       Date.now(),
       id,
+      want,
     );
   }
 
@@ -617,9 +640,18 @@ export class Watcher extends DurableObject<Env> {
 
       case "POST /api/watches": {
         this.limit(ip, 40);
-        const { term, nbr } = await this.json(req);
+        const { term, nbr, want } = await this.json(req);
         const id = this.device(req);
-        await this.watch(id, term, nbr);
+        await this.watch(id, term, nbr, this.want(want));
+        return this.state(id);
+      }
+
+      case "PATCH /api/watches": {
+        this.limit(ip, 40);
+        const { id: cls, want } = await this.json(req);
+        const id = this.device(req);
+        if (typeof cls !== "string") throw new HttpError(400, "Bad request");
+        this.sql.exec("UPDATE watches SET want = ? WHERE class = ? AND device = ?", this.want(want), cls, id);
         return this.state(id);
       }
 
@@ -635,23 +667,30 @@ export class Watcher extends DurableObject<Env> {
   }
 
   private state(device: string) {
-    const rows = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ?", device).toArray();
+    const rows = this.sql.exec<{ class: string; want: string }>("SELECT class, want FROM watches WHERE device = ?", device).toArray();
     return {
+      limit: MAX_WATCHES,
       alertsOn: this.subscription(device) !== null,
       email: this.savedEmail(device),
       asuDown: this.failures > 1,
       lastGoodCheck: this.lastGoodCheck || null,
       now: Date.now(),
-      watches: rows.flatMap(({ class: id }) => {
+      watches: rows.flatMap(({ class: id, want }) => {
         const t = this.tracked.get(id);
         if (!t) return [];
         const { section, checkedAt, missing } = t;
-        return [{ id, ...section, checkedAt: checkedAt || null, unlisted: missing >= 3, link: asuLink(section.term, section.nbr) }];
+        return [{ id, want, ...section, checkedAt: checkedAt || null, unlisted: missing >= 3, link: asuLink(section.term, section.nbr) }];
       }),
     };
   }
 
-  private async watch(device: string, term: unknown, nbr: unknown) {
+  private want(value: unknown): Want {
+    const want = WANTS.find((w) => w === (value ?? "any"));
+    if (!want) throw new HttpError(400, "Bad request");
+    return want;
+  }
+
+  private async watch(device: string, term: unknown, nbr: unknown, want: Want) {
     if (typeof term !== "string" || typeof nbr !== "string" || !/^\d{4}$/.test(term) || !/^\d{5}$/.test(nbr)) {
       throw new HttpError(400, "That isn't a class number.");
     }
@@ -675,7 +714,7 @@ export class Watcher extends DurableObject<Env> {
       this.sql.exec("INSERT INTO classes (id, section) VALUES (?, ?)", id, JSON.stringify(section));
       this.tracked.set(id, { section, checkedAt: Date.now(), missing: 0 });
     }
-    this.sql.exec("INSERT INTO watches (class, device) VALUES (?, ?)", id, device);
+    this.sql.exec("INSERT INTO watches (class, device, want) VALUES (?, ?, ?)", id, device, want);
     this.count("watch");
     this.sql.exec("INSERT OR IGNORE INTO classes_ever (id) VALUES (?)", id);
     if (this.sql.exec("UPDATE devices SET counted = 1 WHERE id = ? AND counted = 0", device).rowsWritten) this.count("student");

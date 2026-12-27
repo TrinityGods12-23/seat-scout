@@ -7,8 +7,7 @@
   const apply = () => {
     const dark = chosen ? chosen === "dark" : system.matches;
     root.dataset.theme = dark ? "dark" : "light";
-    const button = document.getElementById("theme");
-    if (button) button.textContent = dark ? "Light mode" : "Dark mode";
+    document.getElementById("theme")?.setAttribute("aria-checked", String(dark));
   };
   apply();
   system.addEventListener("change", apply);

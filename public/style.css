@@ -39,7 +39,13 @@ header{background:var(--panel);border-top:4px solid var(--maroon);border-bottom:
 .brand strong{font-size:20px;color:var(--accent)}
 .brand span{color:var(--soft);font-size:15px;padding-top:2px}
 nav{display:flex;gap:22px;margin-left:auto}
-#theme{min-height:38px;padding-inline:12px;font-size:15px}
+#theme{display:flex;align-items:center;gap:9px;padding:0;border:0;background:none;color:var(--ink);font-size:15px;font-weight:400}
+.slider{width:46px;height:28px;padding:3px;border-radius:14px;background:var(--field);transition:background-color .18s}
+.slider::before{content:"";display:block;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.35);transition:transform .18s}
+:root[data-theme=dark] .slider{background:var(--edge)}
+:root[data-theme=dark] .slider::before{transform:translateX(18px)}
+@media(prefers-reduced-motion:reduce){.slider,.slider::before{transition:none}}
+@media(forced-colors:active){.slider{border:1px solid;padding:2px}.slider::before{background:ButtonText}}
 nav a{color:var(--ink);text-decoration:none;display:flex;align-items:center;min-height:44px;font-size:16px}
 nav a:hover{color:var(--accent);text-decoration:underline}
 

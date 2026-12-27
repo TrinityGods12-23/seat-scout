@@ -32,6 +32,8 @@ const MAX_CLASSES = 1500;
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
 const CONFIRMATIONS_PER_DAY = 80;
+/** The page says this number too. */
+const TEST_EMAILS_PER_DAY = 1;
 /** An alert older than this is dropped: the seat is most likely gone. */
 const ALERT_LIFE_MS = 15 * 60_000;
 const DEAD_DEVICE_MS = 30 * 86_400_000;
@@ -64,6 +66,9 @@ type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert" | "
 /** Arizona stays on UTC-7 all year. */
 const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().slice(0, 10);
 
+/** What an alert email says. */
+const alertText = (title: string, body: string, url?: string) =>
+  `${title}\n${body}\n\n${url ? `Open the class at ASU: ${url}\n\n` : ""}This doesn't hold the seat, so register soon if you still want it.`;
 const keyOf = (term: string, nbr: string) => `${term}-${nbr}`;
 
 async function inParallel<T>(items: T[], work: (item: T) => Promise<void>) {
@@ -107,6 +112,9 @@ export class Watcher extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS emails (
           device TEXT PRIMARY KEY, address TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
           confirmed INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS test_emails (
+          day TEXT NOT NULL, device TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, device)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS email_outbox (
           id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
@@ -292,7 +300,7 @@ export class Watcher extends DurableObject<Env> {
           m.address,
           m.token,
           title,
-          `${title}\n${body}\n\nOpen the class at ASU: ${url}\n\nThis doesn't hold the seat, so register soon if you still want it.`,
+          alertText(title, body, url),
         );
       }
       if (result === "retry") this.sql.exec("UPDATE email_outbox SET tries = tries + 1 WHERE id = ?", m.id);
@@ -357,7 +365,7 @@ export class Watcher extends DurableObject<Env> {
   private async addEmail(device: string, value: unknown) {
     if (!mailReady(this.env)) throw new HttpError(404, "Email alerts aren't available.");
     const address = cleanEmail(value);
-    if (!address) throw new HttpError(400, "Enter an email address like name@asu.edu.");
+    if (!address) throw new HttpError(400, "Enter a full email address.");
     const saved = this.savedEmail(device);
     if (saved?.confirmed && saved.address === address) return;
     if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY || this.today("email") >= EMAILS_PER_DAY) {
@@ -438,6 +446,7 @@ export class Watcher extends DurableObject<Env> {
         this.dropIfUnwatched(id);
       }
     }
+    this.sql.exec("DELETE FROM test_emails WHERE day < ?", arizonaDay(now));
     this.sql.exec("DELETE FROM emails WHERE confirmed = 0 AND created < ?", now - UNCONFIRMED_MS);
     this.sql.exec(
       "DELETE FROM emails WHERE created < ? AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.device = emails.device)",
@@ -573,6 +582,35 @@ export class Watcher extends DurableObject<Env> {
         const message = { title: "Alerts are working", body: "This is how you'll hear about an open seat.", url: "/", tag: "test" };
         const result = await this.push(id, sub, JSON.stringify(message));
         if (result !== "sent") throw new HttpError(502, "The test alert could not be delivered. Turn notifications off and on, then try again.");
+        return { ok: true };
+      }
+
+      case "POST /api/test/email": {
+        this.limit(`test email ${ip}`, 3);
+        const id = this.device(req);
+        // Only ever to a confirmed address, and within the same daily share as confirmations.
+        const row = this.sql
+          .exec<{ address: string; token: string }>("SELECT address, token FROM emails WHERE device = ? AND confirmed = 1", id)
+          .toArray()[0];
+        if (!row) throw new HttpError(409, "Confirm your email first.");
+        if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY) throw new HttpError(503, "No more test emails today. Try again tomorrow.");
+        const day = arizonaDay(Date.now());
+        const used = this.sql
+          .exec<{ n: number }>(
+            "INSERT INTO test_emails (day, device, n) VALUES (?, ?, 1) ON CONFLICT (day, device) DO UPDATE SET n = n + 1 RETURNING n",
+            day,
+            id,
+          )
+          .one().n;
+        if (used > TEST_EMAILS_PER_DAY) {
+          throw new HttpError(429, "You've used today's test email. You can send another tomorrow. Real alerts aren't affected.");
+        }
+        this.count("confirmation");
+        const title = "Test: CSE 110 has 2 seats open";
+        const watched = this.state(id).watches[0];
+        const text = alertText(title, "This is a sample, not a real opening. Real alerts look like this.", watched?.link);
+        const result = await this.email(row.address, row.token, title, text);
+        if (result !== "sent") throw new HttpError(502, "The test email couldn't be sent. Try again later.");
         return { ok: true };
       }
 

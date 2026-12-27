@@ -4,6 +4,11 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("push", (e) => {
   let m = {};
   try { m = e.data.json(); } catch {}
+  // Tells an open page that a test got this far, so it can point to the computer's own settings if nothing showed.
+  const report = async () => {
+    if (m.tag !== "test") return;
+    for (const page of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) page.postMessage("test arrived");
+  };
   e.waitUntil(self.registration.showNotification(m.title ?? "A class you watch has changed", {
     body: m.body ?? "Open Seat Scout to see your classes.",
     icon: "/icon-192.png",
@@ -12,7 +17,7 @@ self.addEventListener("push", (e) => {
     renotify: Boolean(m.tag),
     requireInteraction: true,
     data: { url: m.url ?? "/" },
-  }));
+  }).then(report));
 });
 
 self.addEventListener("notificationclick", (e) => {

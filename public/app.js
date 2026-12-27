@@ -110,7 +110,7 @@ async function connectPush() {
 async function allowPush() {
   if (!canPush) {
     drawAlerts();
-    throw new Error(isApple ? "Add Seat Scout to your Home Screen first. The steps are above." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
+    throw new Error(isApple ? "Add Seat Scout to your Home Screen first. The steps are under Install Seat Scout on your phone." : "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari.");
   }
   const answer = await Notification.requestPermission();
   if (answer !== "granted") {
@@ -143,13 +143,12 @@ function testArrives() {
 /** The Notification row of the form: what will happen, or what the person has to fix first. */
 function drawAlerts() {
   let text = "Sent by this browser, on this device. No email or account needed.";
-  let steps = [];
+  const install = isApple && !installed;
   let warn = true;
   let turnOn = false;
   const byEmail = state.email?.confirmed;
-  if (isApple && !installed) {
-    text = "On iPhone and iPad, Apple allows notifications only from the Home Screen:";
-    steps = ["Tap the Share button in Safari.", "Tap Add to Home Screen, then Add.", "Open Seat Scout from its new icon and add your classes there."];
+  if (install) {
+    text = "On iPhone and iPad, notifications work only after you install Seat Scout on your Home Screen.";
   } else if (!canPush) {
     text = "This browser can't receive notifications. Open this page in Chrome, Edge, Firefox or Safari. If you came from another app, use its option to open the page in your browser.";
   } else if (Notification.permission === "denied") {
@@ -165,15 +164,14 @@ function drawAlerts() {
     warn = false;
   }
   if (warn && byEmail) {
-    text = `Off for this device. Alerts go to your email instead. ${steps.length ? "To get notifications here too:" : ""}`;
+    text = `Off for this device. Alerts go to your email instead.${install ? " To get notifications here too, install Seat Scout." : ""}`;
     warn = false;
   } else if (warn && config?.email) {
-    text += steps.length ? "" : " You can also use email instead.";
+    text += " You can also use email instead.";
   }
   $("alerts").classList.toggle("warn", warn);
   $("alerts-text").textContent = text;
-  $("alerts-steps").replaceChildren(...steps.map((s) => el("li", {}, s)));
-  $("alerts-steps").hidden = !steps.length;
+  $("alerts-install").hidden = !install;
   $("alerts-on").hidden = !turnOn;
   $("test").hidden = !state.alertsOn;
   drawEmail();
@@ -195,6 +193,20 @@ function emailError(text = "") {
   $("email-error").textContent = text;
   $("email-error").hidden = !text;
   $("email").setAttribute("aria-invalid", String(Boolean(text)));
+}
+
+// ---- Installing: Android browsers can offer it as one button ----
+
+if (/Android/.test(navigator.userAgent)) {
+  addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    $("install-now").hidden = false;
+    $("install-go").onclick = () => {
+      $("install-now").hidden = true; // The browser lets each offer be used once.
+      e.prompt();
+    };
+  });
+  addEventListener("appinstalled", () => ($("install-now").hidden = true));
 }
 
 // ---- Drawing ----

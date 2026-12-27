@@ -84,7 +84,6 @@ section{display:grid;gap:10px}
 .acts{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
 #email-test{width:100%}#email-limit{margin-top:4px}
 .alerts p{max-width:76ch}
-.alerts ol{padding-left:20px;margin-top:4px}
 .alerts.warn{background:var(--warn)}
 .submit{display:flex;align-items:center;gap:10px 16px;background:var(--panel);border-radius:0 0 8px 8px}
 #watch{min-width:178px}
@@ -126,6 +125,16 @@ td .flag{display:block;font-size:15px;font-weight:600}
 .steps li{padding-left:4px}
 .steps li::marker{font-weight:700;color:var(--accent)}
 .steps strong{display:block}
+#install>p{max-width:76ch}.url{white-space:nowrap}
+.phones{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.phones>div{padding:18px 20px;display:grid;gap:10px;align-content:start}
+.phones>div+div{border-left:1px solid var(--line)}
+.phones h3{margin:0;font-size:17px}
+.phones ol{padding-left:22px;display:grid;gap:8px}
+.phones li{padding-left:4px}.phones li::marker{font-weight:700;color:var(--accent)}
+.phones svg{vertical-align:-3px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#install-now{display:grid;gap:10px;justify-items:start}
+@media(display-mode:standalone){#install,.get{display:none!important}}
 #faq{gap:0}#faq h2{margin-bottom:2px}
 #faq h3{margin:14px 0 2px;font-size:16px;color:var(--soft)}
 #faq details{border-bottom:1px solid var(--line)}
@@ -152,7 +161,8 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:15px;padding
   .alerts button{justify-self:start}
   .submit{flex-direction:column;align-items:stretch}
   .flush{padding-inline:16px}
-  .steps{grid-template-columns:minmax(0,1fr)}
+  .steps,.phones{grid-template-columns:minmax(0,1fr)}
+  .phones>div{padding:16px}.phones>div+div{border-left:0;border-top:1px solid var(--line)}
   thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   tbody,table{display:block}
   tr{display:grid;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}

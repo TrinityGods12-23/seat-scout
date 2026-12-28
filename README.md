@@ -28,15 +28,27 @@ npm run deploy      # needs a free Cloudflare account
 
 ## Limits
 
-Sized for Cloudflare's free plan. Up to 60 different classes are checked every 30 seconds. Beyond that the
-wait grows evenly: 120 classes take a minute and 900 take seven and a half. No more are accepted, because the
-page gives eight minutes as its aim. Any number of students can watch the same class.
+Sized for Cloudflare's free plan. Up to 120 different classes are each checked once a minute. Beyond that the
+wait grows evenly, and 900 classes take seven and a half minutes. No more are accepted, because the page gives
+eight minutes as its aim. Any number of students can watch the same class, which is still one check.
 A burst of alerts goes out at about 13 every 15 seconds.
 
 Emails stop at 290 a day, because Brevo's free plan allows 300. Past that, browser notifications still go out.
 
 Seat counts come from the endpoint behind ASU's public class search page. It is undocumented, so ASU can
-change or block it. If that happens the site says ASU is down and sends no false alerts.
+change or block it. If that happens the site says so, keeps the last good counts and sends no false alerts.
+
+## Going easy on ASU
+
+- Browsers never ask ASU. The Watcher asks once per class and shares the answer with everyone watching it.
+- Only classes that someone can be alerted about, or is looking at, are checked. The checks are spread over the
+  minute, and at most 5 requests run at once, counting searches.
+- Search results are reused for a minute and the list of semesters for 6 hours.
+- After a 429, or a server error with `Retry-After`, every request stops for at least as long as ASU asked. After a
+  401, 403 or redirect it stops for 5 minutes, doubling up to a day. The pause survives restarts, and it ends with a
+  single request. There is no way around a pause, on purpose.
+- After an outage the wait doubles up to 5 minutes, and one class is tried first.
+- Every 10 minutes the logs get one line of totals: classes, requests, reused answers, failures, limits and refusals.
 
 Do not delete the Durable Object or rename its class: it holds the signing key, and without it every
 existing subscription stops working.

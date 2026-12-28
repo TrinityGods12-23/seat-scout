@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Seat Scout — ASU Class Availability Monitor</title>
+<title>Seat Scout — Unofficial ASU Class Availability Monitor</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Watch a full ASU class and get a notification when a seat opens. Free, with no account.">
+<meta name="description" content="Watch a full ASU class and get a notification when a seat opens. Free, with no account. An independent student project, not affiliated with ASU.">
 <link rel="canonical" href="https://myseatscout.pages.dev/">
 <meta name="theme-color" content="#8c1d40">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -29,6 +29,7 @@
   </div>
 </header>
 
+<main class="home">
 <div class="banner">
   <svg viewBox="0 0 296 25" aria-hidden="true">
     <symbol id="seat" viewBox="0 0 24 24" width="24" height="24"><path d="M7 3h10a1.5 1.5 0 0 1 1.5 1.5V13h-13V4.5A1.5 1.5 0 0 1 7 3z"/><path d="M3 10h2.5v4.5h13V10H21v8h-2.5v3H16v-3H8v3H5.5v-3H3z"/></symbol>
@@ -37,9 +38,10 @@
   </svg>
   <h1>Get notified when an ASU class opens.</h1>
   <p>Enter an ASU class and we'll watch for an available seat! You can watch up to 8 classes at a time.</p>
+  <p class="own">Independent student project, not affiliated with ASU</p>
 </div>
 
-<main class="page">
+<div class="page body">
   <form id="form" class="panel" autocomplete="off" novalidate>
     <div class="fields">
       <label for="q">Course or class number</label>
@@ -75,8 +77,8 @@
       <label for="email">Email <span class="hint">(optional)</span></label>
       <div>
         <p id="email-text" hidden></p>
-        <input id="email" type="email" maxlength="254" placeholder="Any email" aria-describedby="email-hint email-error">
-        <p id="email-hint" class="hint">Get the same alerts by email. We'll send a link to confirm it's yours.</p>
+        <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="Any email" aria-describedby="email-hint email-error">
+        <p id="email-hint" class="hint">Get the same alerts by email. We'll send a link to confirm it's yours. By adding it, you agree to our <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
         <p id="email-error" class="error" role="alert" hidden></p>
       </div>
       <div class="acts">
@@ -91,6 +93,7 @@
     <div class="submit">
       <button type="button" id="watch" class="primary">Watch this class</button>
       <p id="message" role="status"></p>
+      <p class="hint">By watching a class, you agree to our <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
     </div>
   </form>
 
@@ -106,7 +109,7 @@
         <tbody id="watches"></tbody>
       </table>
     </div>
-    <p class="hint">Seat Scout is new. As more people join, checks may slow down. We aim to check each class at least every 8 minutes or so, and we'll keep making it faster.</p>
+    <p class="hint">Seat Scout is new. As more people join, checks may slow down. We aim to check each class at least every 8 minutes or so, and we hope to make that faster.</p>
   </section>
 
   <section id="install" aria-labelledby="install-title">
@@ -149,7 +152,7 @@
     <h2>How it works</h2>
     <ol class="steps">
       <li><strong>Enter your ASU class.</strong> Search by course and pick your section, or type its class number.</li>
-      <li><strong>Seat Scout checks for openings.</strong> It reads ASU's public class search, usually about every 30 seconds, even after you close this page.</li>
+      <li><strong>Seat Scout checks for openings.</strong> It reads ASU's public class search, usually about once a minute, even after you close this page.</li>
       <li><strong>Get notified when a seat becomes available.</strong> You hear once each time a full class opens. We don't hold the seat, so register at ASU right away.</li>
     </ol>
   </section>
@@ -171,14 +174,14 @@
     <details id="faq-email" hidden><summary>Why didn't I get an email?</summary><p>Emails start only after you open the link we send and press Confirm. Check your spam folder for both the link and the alerts. We can send only a limited number of emails a day, so keep notifications on as well if you can.</p></details>
     <details><summary>The class has open seats. Why wasn't I told?</summary><p>We alert you when a class goes from full to open. If it already had open seats when you added it, you'll hear only if it fills up and opens again. For a class with reserved seats, also check which seats you asked to hear about.</p></details>
     <h3>How alerts work</h3>
-    <details><summary>When will I get an alert?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. We usually check about every 30 seconds. When many classes are being watched, we aim for 8 minutes or less. It can take longer, for example if ASU's class search is slow or down.</p></details>
+    <details><summary>When will I get an alert?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. We usually check about once a minute. When many classes are being watched, we aim for 8 minutes or less. It can take longer, for example if ASU's class search is down or asks us to slow down.</p></details>
     <details><summary>What are reserved seats?</summary><p>Seats that ASU holds for certain students, such as those in a particular program. ASU's numbers don't say which students, so check that you qualify. If your class has reserved seats, you can choose to hear about any seat, only unreserved seats, or only reserved ones. You'll find the choice beside the class under Active watches.</p></details>
     <details><summary>Does Seat Scout save the seat or register me?</summary><p>No. You register yourself at ASU, and someone else may get there first. If some of the seats are reserved for certain students, the alert says so.</p></details>
     <details><summary>Should I use my phone or my laptop?</summary><p>Your phone, if you can. A laptop shows notifications only while it's awake and the browser is running.</p></details>
     <details><summary>When does a watch end?</summary><p>When registration for that class ends, or when you press Stop.</p></details>
     <h3>Privacy</h3>
     <details id="stored"><summary>What do we store about you?</summary>
-      <p>As little as we can:</p>
+      <p>Only what your alerts need:</p>
       <ul>
         <li>A random ID for this browser, and the classes you're watching.</li>
         <li>Your browser's notification address, if you turn notifications on.</li>
@@ -189,6 +192,7 @@
     <details id="faq-email-use" hidden><summary>What happens to my email address?</summary><p>We use it only for alerts, which are sent through an email service called Brevo. Press Remove, or use the link in any email, and we delete it. After 30 days, we also delete it as soon as you have no classes on your list.</p></details>
     <details><summary>How do I delete my classes?</summary><p>Press Stop beside a class to delete it from your list. We delete it ourselves when registration for that class ends.</p></details>
   </section>
+</div>
 </main>
 <footer>
   <div class="page">

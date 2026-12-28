@@ -46,7 +46,49 @@ export interface Term {
   label: string;
 }
 
-export class AsuError extends Error {}
+/**
+ * failed: ASU was slow, down or unreadable. limited: it asked for fewer requests. refused: it turned us away.
+ * paused: we didn't ask, because of an earlier answer. None of these says anything about a class's seats.
+ */
+export type Trouble = "failed" | "limited" | "refused" | "paused";
+
+export class AsuError extends Error {
+  trouble: Trouble;
+  /** How long ASU asked us to wait, in ms. */
+  retryAfter: number;
+  constructor(message: string, trouble: Trouble = "failed", retryAfter = 0) {
+    super(message);
+    this.trouble = trouble;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/** Retry-After is either a number of seconds or a date. */
+export function readRetryAfter(value: string | null, now = Date.now()): number {
+  if (!value) return 0;
+  const ms = /^\s*\d+\s*$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
+  return Number.isFinite(ms) ? Math.max(0, ms) : 0;
+}
+
+/** What an unsuccessful answer means. A redirect is a refusal too: it leads to a sign-in page, not to seat counts. */
+export function troubleOf(status: number, retryAfter: number): Trouble {
+  if (status === 429 || (status >= 500 && retryAfter > 0)) return "limited";
+  return status === 401 || status === 403 || (status >= 300 && status < 400) ? "refused" : "failed";
+}
+
+const MINUTE = 60_000;
+
+/**
+ * How long to leave ASU alone after it limits or refuses us, given how many times in a row that has happened.
+ * It is never shorter than ASU asked for. Refusals that keep coming end at one try a day.
+ * `scale` is below 1 only in the end-to-end test.
+ */
+export function pauseFor(error: AsuError, before: number, scale = 1, random = Math.random()): number {
+  const own = error.trouble === "refused"
+    ? Math.min(5 * MINUTE * 2 ** before, 24 * 60 * MINUTE)
+    : Math.min(MINUTE * 2 ** before, 60 * MINUTE);
+  return Math.round(Math.max(own * scale, error.retryAfter) * (1 + random / 10));
+}
 
 export type Query = { nbr: string } | { subject: string; number: string };
 
@@ -97,6 +139,7 @@ async function get(base: string, path: string): Promise<any> {
     res = await fetch(base + path, {
       // ASU's page sends exactly this header for visitors who are not signed in.
       headers: { Authorization: "Bearer null", Accept: "application/json" },
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
@@ -104,7 +147,8 @@ async function get(base: string, path: string): Promise<any> {
   }
   if (!res.ok) {
     await res.body?.cancel();
-    throw new AsuError(`ASU class search answered ${res.status}`);
+    const wait = readRetryAfter(res.headers.get("Retry-After"));
+    throw new AsuError(`ASU class search answered ${res.status}`, troubleOf(res.status, wait), wait);
   }
   try {
     return await res.json();

@@ -54,7 +54,7 @@
   </section>
   <section>
     <h2>How these are counted</h2>
-    <p>Each browser counts as one visitor, so someone who uses a phone and a laptop counts twice. Known bots are left out. An alert counts when the notification or email service accepts it, so someone who gets both counts as two alerts.</p>
+    <p>We count browsers, not people, because nobody signs in. Someone who uses a phone and a laptop counts twice, both as a visitor and as a person who watched a class. Known bots are left out. An alert counts when the notification or email service accepts it, so someone who gets both counts as two alerts.</p>
   </section>
 </main>
 <footer>
@@ -75,7 +75,7 @@ try {
   if (!res.ok) throw 0;
   const s = await res.json();
   $("since").textContent = s.since ? `Since ${date(s.since, { month: "long", day: "numeric", year: "numeric" })}` : "Counting starts with the first visit.";
-  for (const [label, n] of [["visitors", s.visitors], ["students who watched a class", s.students], ["alerts sent", s.alerts],
+  for (const [label, n] of [["visitors", s.visitors], ["people who watched a class", s.students], ["alerts sent", s.alerts],
     ["different classes watched", s.classes], ["seat openings caught", s.openings], ["classes watched right now", s.watchingNow]]) {
     const box = el("div");
     box.append(el("dt", label), el("dd", n.toLocaleString("en-US")));

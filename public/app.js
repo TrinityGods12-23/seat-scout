@@ -57,8 +57,11 @@ function fieldError(text = "") {
 
 /** Runs an action from a button: one at a time, with any failure shown to the person. */
 async function busy(button, label, work, fail = (m) => say(m, true)) {
+  if (button.getAttribute("aria-disabled") === "true") return;
   const before = button.textContent;
-  button.disabled = true;
+  const at = document.activeElement;
+  // Not `disabled`, which would make keyboard users lose their place.
+  button.setAttribute("aria-disabled", "true");
   button.textContent = label;
   say();
   fieldError();
@@ -67,8 +70,15 @@ async function busy(button, label, work, fail = (m) => say(m, true)) {
   } catch (e) {
     fail(e.message);
   } finally {
-    button.disabled = false;
+    button.removeAttribute("aria-disabled");
     if (button.textContent === label) button.textContent = before;
+    // If the focused control has gone, its button is the nearest place left, or else the test button that replaced it.
+    if (document.activeElement === document.body && at !== document.body) {
+      for (const next of [at, button, $("test")]) {
+        next.focus();
+        if (document.activeElement === next) break;
+      }
+    }
   }
 }
 
@@ -312,7 +322,7 @@ const status = (kind, text) => el("span", { className: `status ${kind}` }, text)
 /** ASU's own class search page for one section. */
 function asuPage(s) {
   const link = el("a", { href: s.link, target: "_blank", rel: "noopener" }, "View at ASU");
-  link.setAttribute("aria-label", `View ${s.course}, class ${s.nbr} at ASU`);
+  link.setAttribute("aria-label", `View at ASU: ${s.course}, class ${s.nbr}`);
   return link;
 }
 
@@ -328,6 +338,13 @@ function reservedText(s) {
   if (!s.held) return ["None reserved"];
   if (s.held === s.open) return [s.open === 1 ? "Reserved" : "All reserved"];
   return [`${s.held} reserved`, `${s.open - s.held} unreserved`];
+}
+
+/** Replaces a table's rows without losing the keyboard user's place, as long as that control is still there. */
+function redraw(body, rows) {
+  const at = body.contains(document.activeElement) ? document.activeElement.id : "";
+  body.replaceChildren(...rows);
+  if (at) document.getElementById(at)?.focus({ preventScroll: true });
 }
 
 let choosing = false;
@@ -371,7 +388,7 @@ function drawFound() {
   if (sections.length > 1) notes.push("Select every section you'd take.");
   if (sections.some((s) => s.kind === "Laboratory" || s.kind === "Recitation")) notes.push("If the course has a lab or recitation, select the one you need too.");
   $("results-note").textContent = notes.join(" ");
-  $("sections").replaceChildren(...sections.map((s) => {
+  redraw($("sections"), sections.map((s) => {
     const id = idOf(s);
     const on = watched.has(id);
     const over = s.closesAt !== null && s.closesAt < now();
@@ -380,14 +397,19 @@ function drawFound() {
     const box = el("input", { type: "checkbox", id: `pick-${id}`, disabled: off, checked: on || picked.has(id) });
     box.setAttribute("aria-label", `${s.course}, class ${s.nbr}`);
     const choice = s.reserved && !off ? wantPicker(s, wants.get(id) ?? "any", (pick) => wants.set(id, pick.value)) : "";
-    if (choice) choice.hidden = !picked.has(id);
+    if (choice) {
+      choice.hidden = !picked.has(id);
+      choice.querySelector("select").id = `seats-${id}`;
+    }
+    const page = asuPage(s);
+    page.id = `page-${id}`;
     const line = el("tr", { className: off ? "off" : picked.has(id) ? "can on" : "can" },
       el("td", {}, box),
       el("td", {}, el("strong", {}, s.nbr), small(s.kind), small(several ? termName(s.term) : ""), small(s.title !== title ? s.title : "")),
       el("td", {}, s.instructor),
       el("td", {}, s.when || s.where, small(s.when ? s.where : ""), small(s.dates), choice),
       el("td", {}, seats(s), flag(on ? "Watching" : over ? "Registration ended" : ""), ...reservedText(s).map(small)),
-      el("td", {}, asuPage(s)));
+      el("td", {}, page));
     if (!off) {
       box.addEventListener("change", () => {
         picked[box.checked ? "add" : "delete"](id);
@@ -406,15 +428,38 @@ function drawWatchButton() {
   $("watch").textContent = picked.size > 1 ? `Watch these ${picked.size} classes` : "Watch this class";
 }
 
+/** After this long without a reading, a count is only the last one we know. The site aims for 8 minutes. */
+const STALE_MS = 10 * 60_000;
+
+/** What we can say about a watched class: "unknown" is never shown as full or open. */
+function reading(w) {
+  if (w.checkedAt === null) return state.asuDown ? "unknown" : "checking";
+  return now() - w.checkedAt > STALE_MS ? "unknown" : "known";
+}
+
+const lastKnown = (w) => (w.cancelled ? "Last seen cancelled" : w.open ? `Last seen with ${w.open} of ${w.cap} open` : "Last seen full");
+
+let drawn = "";
+
 function drawWatches() {
+  // Most refreshes change only the times. Leaving the rest alone keeps a screen reader's place.
+  const looks = JSON.stringify([state.limit, config?.terms, state.watches.map((w) => [{ ...w, checkedAt: 0 }, reading(w)])]);
+  if (looks === drawn) {
+    state.watches.forEach((w) => { $("watches").querySelector(`[data-id="${w.id}"]`).dataset.at = w.checkedAt ?? ""; });
+    return drawTimes();
+  }
+  drawn = looks;
   $("empty").hidden = state.watches.length > 0;
   $("empty").textContent = "No active watches. Classes you watch will be listed here with their current status.";
   $("mine").hidden = !state.watches.length;
   const n = state.watches.length;
   // Lists from before the limit was lowered can be longer.
   $("used").textContent = !state.limit ? "" : n > state.limit ? `${n} classes, limit for new ones is ${state.limit}` : `${n} of ${state.limit} classes`;
-  $("watches").replaceChildren(...state.watches.map((w) => {
-    const stop = el("button", { type: "button" }, "Stop");
+  redraw($("watches"), state.watches.map((w) => {
+    const known = reading(w) === "known";
+    const stop = el("button", { type: "button", id: `stop-${w.id}` }, "Stop");
+    const page = asuPage(w);
+    page.id = `asu-${w.id}`;
     stop.setAttribute("aria-label", `Stop watching ${w.course}, class ${w.nbr}`);
     stop.addEventListener("click", () => busy(stop, "Stopping", async () => {
       setState(await api("DELETE", `/api/watches?id=${encodeURIComponent(w.id)}`));
@@ -428,6 +473,7 @@ function drawWatches() {
         setState(await api("PATCH", "/api/watches", { id: w.id, want: pick.value }));
         say(`Saved for ${w.course}, class ${w.nbr}.`);
       } catch (e) {
+        drawn = "";
         drawWatches(); // Shows the saved choice again.
         say(e.message, true);
       }
@@ -435,6 +481,7 @@ function drawWatches() {
     }) : "";
     if (choice) choice.querySelector("select").id = `want-${w.id}`;
     const checked = el("td", { className: "ago" });
+    checked.dataset.id = w.id;
     checked.dataset.at = w.checkedAt ?? "";
     return el("tr", {},
       el("td", {}, el("strong", {}, w.course), small(w.title)),
@@ -442,11 +489,13 @@ function drawWatches() {
         small([w.when || w.where, w.instructor].filter(Boolean).join(", ")),
         small(termName(w.term)),
         flag(w.unlisted ? "ASU no longer lists this class. Check that it wasn't cancelled." : ""),
-        flag(w.checkedAt === null ? "" : openNote(w)),
+        flag(known ? openNote(w) : ""),
         choice),
-      el("td", {}, w.checkedAt === null ? status("wait", "Checking") : seats(w), ...(w.checkedAt === null ? [] : reservedText(w).map(small))),
+      el("td", {}, ...(known ? [seats(w), ...reservedText(w).map(small)]
+        : reading(w) === "checking" ? [status("wait", "Checking")]
+        : [status("wait", "Unknown"), small(lastKnown(w))])),
       checked,
-      el("td", {}, el("div", { className: "act" }, asuPage(w), stop)));
+      el("td", {}, el("div", { className: "act" }, page, stop)));
   }));
   drawTimes();
 }
@@ -455,7 +504,8 @@ function drawTimes() {
   for (const cell of $("watches").querySelectorAll(".ago")) {
     cell.textContent = cell.dataset.at ? ago(Number(cell.dataset.at)) : "Not yet checked";
   }
-  $("pulse").textContent = !state.watches.length ? "" : state.asuDown ? "ASU's class search isn't responding. Still trying." : "";
+  $("pulse").textContent = !state.watches.length ? "" : state.paused ? "Checks are paused, because ASU's class search is limiting requests. Your list is saved."
+    : state.asuDown ? "ASU's class search isn't responding. Still trying." : "";
 }
 
 function setState(next) {

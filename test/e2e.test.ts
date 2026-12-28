@@ -17,6 +17,10 @@ let blip = false;
 let mixed: { taken: number; groups: [number, number][] } = { taken: 40, groups: [[20, 20]] };
 let asuFails = false;
 let checks = 0;
+let turnAway: { status: number; wait?: number } | null = null;
+let asked = 0;
+let together = 0;
+let mostTogether = 0;
 let pushStatus: number[] = [];
 const mails: any[] = [];
 const pushes: { path: string; body: Buffer; headers: any }[] = [];
@@ -37,6 +41,10 @@ const mock = createServer((req, res) => {
     req.on("data", (p) => (text += p)).on("end", () => { mails.push(JSON.parse(text)); res.writeHead(201).end("{}"); });
     return;
   }
+  asked++;
+  mostTogether = Math.max(mostTogether, ++together);
+  res.on("close", () => together--);
+  if (turnAway) return void res.writeHead(turnAway.status, turnAway.wait ? { "Retry-After": String(turnAway.wait) } : {}).end();
   if (asuFails) return void res.writeHead(500).end();
   if (url.pathname === "/terms") {
     return void res.end(JSON.stringify({ currentTerm: [{ value: "2271" }], fullList: [{ value: "2274", label: "Summer 2027" }, { value: "2271", label: "Spring 2027" }, { value: "2267", label: "Fall 2026" }] }));
@@ -221,4 +229,52 @@ test("people hear only about the seats they asked for, in up to 8 classes", asyn
   for (let i = 1; i < 8; i++) assert.equal((await people.any.call("POST", "/api/watches", { term: "2271", nbr: `3000${i}` })).status, 200);
   const over = await people.any.call("POST", "/api/watches", { term: "2271", nbr: "30008" });
   assert.deepEqual([over.status, over.data.error], [409, "You can watch 8 classes at a time. Remove one first."]);
+});
+
+test("ASU is asked as little as possible, and left alone when it says so", async () => {
+  const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const x = browser();
+  await x.call("PUT", "/api/device", x.sub());
+  for (const w of (await x.call("GET", "/api/state")).data.watches) await x.call("DELETE", `/api/watches?id=${w.id}`);
+
+  // Many people at once: one request per semester for the search, and none to add what it showed.
+  taken = 125;
+  const crowd = Array.from({ length: 6 }, browser);
+  await Promise.all(crowd.map((p) => p.call("PUT", "/api/device", p.sub())));
+  let before = checks;
+  await Promise.all(crowd.map((p) => p.call("GET", "/api/search?q=12440")));
+  assert.ok(checks - before <= 1, "a shared search");
+  const adds = await Promise.all(crowd.map((p) => p.call("POST", "/api/watches", { term: "2271", nbr: "12440" })));
+  assert.deepEqual(adds.map((r) => r.data.watches.length), [1, 1, 1, 1, 1, 1]);
+  assert.ok(checks - before <= 1, "adding reuses the search");
+
+  // Six watchers, one check per cycle. A cycle takes 10 seconds at this speed.
+  await until("the first check", () => checks > before);
+  before = checks;
+  await nap(21_000);
+  assert.ok(checks - before >= 1 && checks - before <= 3, `${checks - before} checks in two cycles`);
+  assert.ok(mostTogether <= 5, `${mostTogether} requests at once`);
+
+  const paused = async () => (await crowd[0].call("GET", "/api/state")).data;
+  for (const [status, wait] of [[429, 20], [403, undefined]] as const) {
+    turnAway = { status, wait };
+    await until(`the pause after ${status}`, async () => (await paused()).paused);
+    await nap(300); // Requests that were already on their way.
+    taken = status === 429 ? 124 : 125;
+    before = asked;
+    const { status: code, data } = await crowd[1].call("GET", "/api/search?q=54321");
+    assert.deepEqual([code, /slow down/.test(data.error), /isn't accepting/.test(data.error)], [502, status === 429, status === 403]);
+    await nap(12_000);
+    assert.equal(asked, before, `nothing is asked after ${status}`);
+    const held = await paused();
+    assert.equal(held.watches[0].open, status === 429 ? 0 : 1, "the last good count stays");
+    assert.equal(held.asuDown, true);
+    turnAway = null;
+    await until("checks to resume", async () => !(await paused()).asuDown, 90);
+    // The seat that opened during the first pause is still noticed, once per person.
+    if (status === 429) await until("the late alerts", () => crowd.every((p) => p.got().length === 1));
+  }
+  await until("the class to look full again", async () => (await paused()).watches[0].open === 0);
+  taken = 124;
+  await until("a second alert after it filled and reopened", () => crowd.every((p) => p.got().length === 2));
 });

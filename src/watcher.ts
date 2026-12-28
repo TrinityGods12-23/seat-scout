@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { AsuError, asuLink, newlyOpen, openTerms, parseQuery, readSection, search, WANTS, type Query, type Section, type Term, type Want } from "./asu.ts";
+import { AsuError, asuLink, newlyOpen, openTerms, parseQuery, pauseFor, readSection, search, WANTS, type Query, type Section, type Term, type Want } from "./asu.ts";
 import { cleanEmail, mailReady, sendMail, type MailEnv } from "./mail.ts";
 import { createVapidKeys, send, validSubscription, vapidHeader, type SendResult, type Subscription, type VapidKeys } from "./push.ts";
 
@@ -20,13 +20,22 @@ export interface Env extends MailEnv {
 // run and 100,000 stored rows per day. Seat counts are therefore kept in memory and
 // written only when they change.
 const TICK_MS = 15_000;
-const CHECK_EVERY_TICKS = 2;
+/** Each class is checked once a minute. The ticks in between take their share, so requests don't come in bursts. */
+const CHECK_EVERY_TICKS = 4;
 const CHECKS_PER_TICK = 30;
 const RECHECKS_PER_TICK = 6;
 const SENDS_PER_TICK = 13;
 const PUSHES_PER_TICK = 10;
+/** Also the most requests to ASU at any moment, counting people's searches. */
 const PARALLEL = 5;
 const MAX_BACKOFF_MS = 5 * 60_000;
+/** Searches by everyone together, as requests that really reach ASU. */
+const SEARCHES_PER_MINUTE = 120;
+/** How long an answer from ASU is reused, the same as the time between checks. */
+const REUSE_MS = 60_000;
+const TERMS_REUSE_MS = 6 * 3_600_000;
+const TERMS_RETRY_MS = 5 * 60_000;
+const REPORT_MS = 10 * 60_000;
 /** The page says this number too. Lists that were longer before the limit changed are kept. */
 const MAX_WATCHES = 8;
 const MAX_TERMS = 3;
@@ -48,7 +57,12 @@ const IDLE_EMAIL_MS = 30 * 86_400_000;
 
 interface Tracked {
   section: Section;
+  /** The last reading that worked. */
   checkedAt: number;
+  /** The last attempt. A class that fails waits its turn again like any other. */
+  triedAt: number;
+  /** When someone last had it on their screen. */
+  seenAt: number;
   /** Checks in a row in which ASU did not list this section. */
   missing: number;
 }
@@ -86,6 +100,8 @@ function alertEmail(label: string, title: string, body: string, url?: string) {
 }
 const keyOf = (term: string, nbr: string) => `${term}-${nbr}`;
 
+const noActivity = () => ({ requests: 0, reused: 0, failed: 0, limited: 0, refused: 0 });
+
 async function inParallel<T>(items: T[], work: (item: T) => Promise<void>) {
   const queue = [...items];
   await Promise.all(
@@ -101,11 +117,22 @@ export class Watcher extends DurableObject<Env> {
   private vapid!: VapidKeys;
   private origin = "";
   private tick = TICK_MS / Number(this.env.DEV_SPEED ?? 1);
+  /** Outages in a row, and when to check again after one. People can still search meanwhile. */
   private failures = 0;
+  private quietUntil = 0;
+  /** Set when ASU limits or refuses us. Nothing at all is asked before `until`, even after a restart. */
+  private pause = { until: 0, strikes: 0, refused: false };
+  private asking = 0;
+  private waiting: (() => void)[] = [];
+  /** What we asked ASU since the last report, for the logs. Only totals, nothing about people. */
+  private activity = noActivity();
+  private reportedAt = Date.now();
   private lastGoodCheck = 0;
   private lastCleanup = 0;
   private terms: { at: number; list: Term[] } | null = null;
+  private askingTerms: Promise<Term[]> | null = null;
   private searches = new Map<string, { at: number; result: ReturnType<typeof search> }>();
+  private recent = new Map<string, { at: number; section: Section }>();
   private hits = new Map<string, { since: number; count: number }>();
   private tokens = new Map<string, { at: number; header: string }>();
 
@@ -157,11 +184,13 @@ export class Watcher extends DurableObject<Env> {
       this.vapid = saved ? JSON.parse(saved) : await createVapidKeys();
       if (!saved) this.saveSetting("vapid", JSON.stringify(this.vapid));
       this.origin = this.setting("origin") ?? "";
+      this.pause = JSON.parse(this.setting("asu_pause") ?? "null") ?? this.pause;
+      this.terms = JSON.parse(this.setting("terms") ?? "null");
       for (const row of this.sql.exec<{ id: string; section: string }>("SELECT id, section FROM classes")) {
         const section: Section = JSON.parse(row.section);
         // Saved before reserved seats were counted. NaN matches neither "none" nor "some", so it can't cause an alert.
         section.held ??= section.reserved && section.open ? NaN : 0;
-        this.tracked.set(row.id, { section, checkedAt: 0, missing: 0 });
+        this.tracked.set(row.id, { section, checkedAt: 0, triedAt: 0, seenAt: 0, missing: 0 });
       }
     });
   }
@@ -188,20 +217,18 @@ export class Watcher extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(started + this.tick);
     if (started - this.lastCleanup > 3_600_000) this.cleanUp(started);
 
-    const due = [...this.tracked.entries()]
-      .filter(([, t]) => started - t.checkedAt >= this.tick * CHECK_EVERY_TICKS - 1000)
-      .sort((a, b) => a[1].checkedAt - b[1].checkedAt)
-      .slice(0, CHECKS_PER_TICK)
-      .map(([id]) => id);
-
+    const due = started < this.resumeAt() ? [] : this.due(started);
     let failed = 0;
+    let answered = 0;
     const opened: string[] = [];
     await inParallel(due, async (id) => {
       try {
         const now = await this.read(id);
+        answered++;
         if (now && this.whoHears(id, now).length) opened.push(id);
         else if (now) this.record(id, now);
       } catch (e) {
+        if (e instanceof AsuError && e.trouble !== "failed") return; // The pause deals with it.
         failed++;
         if (failed === 1) console.warn(e instanceof AsuError ? e.message : e);
       }
@@ -212,7 +239,7 @@ export class Watcher extends DurableObject<Env> {
     const confirm = opened.slice(0, RECHECKS_PER_TICK);
     for (const id of opened.slice(RECHECKS_PER_TICK)) {
       const t = this.tracked.get(id);
-      if (t) t.checkedAt = 0;
+      if (t) t.triedAt = 0;
     }
     if (confirm.length) await new Promise((r) => setTimeout(r, 1500));
     await inParallel(confirm, async (id) => {
@@ -225,24 +252,113 @@ export class Watcher extends DurableObject<Env> {
         this.record(id, now);
       } catch {
         const t = this.tracked.get(id);
-        if (t) t.checkedAt = 0;
+        if (t) t.triedAt = 0;
       }
     });
 
     await this.deliver();
 
-    if (due.length) this.failures = failed * 2 > due.length ? this.failures + 1 : 0;
-    if (!this.tracked.size && !this.anythingToSend()) await this.ctx.storage.deleteAlarm();
-    else if (this.failures) {
-      const wait = Math.min(this.tick * 2 ** this.failures, MAX_BACKOFF_MS);
-      await this.ctx.storage.setAlarm(Date.now() + wait);
+    if (failed > answered) {
+      // The extra bit is random, so that our tries don't line up with everyone else's after an outage.
+      this.failures++;
+      this.quietUntil = Date.now() + Math.min(this.tick * 2 ** this.failures, MAX_BACKOFF_MS) * (1 + Math.random() / 4);
+    } else if (answered) this.failures = this.quietUntil = 0;
+    this.report();
+
+    if (this.anythingToSend()) return;
+    if (!this.tracked.size) await this.ctx.storage.deleteAlarm();
+    // The hourly cleanup goes on during a long pause.
+    else if (this.resumeAt() > started + this.tick) await this.ctx.storage.setAlarm(Math.min(this.resumeAt(), started + 3_600_000));
+  }
+
+  private resumeAt() {
+    return Math.max(this.pause.until, this.quietUntil);
+  }
+
+  /** The classes to check in this run, longest wait first. After any trouble, one is enough to see if ASU is back. */
+  private due(now: number): string[] {
+    const share = this.failures || this.pause.strikes ? 1 : Math.min(Math.ceil(this.tracked.size / CHECK_EVERY_TICKS), CHECKS_PER_TICK);
+    const due: string[] = [];
+    const waiting = [...this.tracked.entries()]
+      .filter(([, t]) => now - t.triedAt >= this.tick * CHECK_EVERY_TICKS - 1000)
+      .sort((a, b) => a[1].triedAt - b[1].triedAt);
+    for (const [id, t] of waiting.slice(0, CHECKS_PER_TICK)) {
+      if (due.length >= share) break;
+      if (now - t.seenAt < 2 * REUSE_MS || this.reachable(id)) due.push(id);
+      else t.triedAt = now; // Nobody is looking and nobody could be alerted.
     }
+    return due;
+  }
+
+  /** True if at least one person watching this class can get an alert. */
+  private reachable(id: string): boolean {
+    return this.sql.exec(
+      `SELECT 1 FROM watches w LEFT JOIN devices d ON d.id = w.device LEFT JOIN emails e ON e.device = w.device
+       WHERE w.class = ? AND (d.sub IS NOT NULL OR e.confirmed = 1) LIMIT 1`, id).toArray().length > 0;
+  }
+
+  // ---- Asking ASU ----
+
+  /** Every request to ASU goes through here: a few at a time, and none while a pause lasts. */
+  private async ask<T>(request: () => Promise<T>): Promise<T> {
+    while (this.asking >= PARALLEL) await new Promise<void>((go) => this.waiting.push(go));
+    this.asking++;
+    const started = Date.now();
+    try {
+      if (started < this.pause.until) throw new AsuError("Not asking ASU during a pause", "paused");
+      this.activity.requests++;
+      const answer = await request();
+      if (this.pause.strikes && started >= this.pause.until) {
+        console.log("ASU class search answers again");
+        this.setPause({ until: 0, strikes: 0, refused: false });
+      }
+      return answer;
+    } catch (e) {
+      if (e instanceof AsuError && e.trouble !== "paused") {
+        this.activity[e.trouble]++;
+        if (e.trouble !== "failed") this.stepBack(e, started);
+      }
+      throw e;
+    } finally {
+      this.asking--;
+      this.waiting.shift()?.();
+    }
+  }
+
+  private stepBack(e: AsuError, asked: number) {
+    // Requests sent together often fail together. That counts as one time, but the longest wait still holds.
+    const again = asked < this.pause.until;
+    const strikes = again ? this.pause.strikes : this.pause.strikes + 1;
+    const until = Date.now() + pauseFor(e, strikes - 1, this.tick / TICK_MS);
+    if (again && until <= this.pause.until) return;
+    this.setPause({ until, strikes, refused: e.trouble === "refused" });
+    console.warn(`${e.message}. Not asking again for ${Math.round((until - Date.now()) / 1000)} s`);
+  }
+
+  private setPause(pause: typeof this.pause) {
+    this.pause = pause;
+    this.saveSetting("asu_pause", JSON.stringify(pause));
+  }
+
+  private report() {
+    const now = Date.now();
+    if (now - this.reportedAt < REPORT_MS) return;
+    console.log(JSON.stringify({
+      report: "asu",
+      minutes: Math.round((now - this.reportedAt) / 60_000),
+      classes: this.tracked.size,
+      ...this.activity,
+      waiting: Math.max(0, Math.round((this.resumeAt() - now) / 1000)),
+    }));
+    this.activity = noActivity();
+    this.reportedAt = now;
   }
 
   private async read(id: string): Promise<Section | null> {
     const t = this.tracked.get(id);
     if (!t) return null;
-    const now = await readSection(this.env.ASU_API, t.section.term, t.section.nbr);
+    t.triedAt = Date.now();
+    const now = await this.ask(() => readSection(this.env.ASU_API, t.section.term, t.section.nbr));
     t.checkedAt = this.lastGoodCheck = Date.now();
     t.missing = now ? 0 : t.missing + 1;
     return now;
@@ -529,8 +645,11 @@ export class Watcher extends DurableObject<Env> {
     } catch (e) {
       if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
       if (e instanceof AsuError) {
-        console.warn(e.message);
-        return Response.json({ error: "ASU's class search isn't responding. Try again in a minute." }, { status: 502 });
+        if (e.trouble === "failed") console.warn(e.message);
+        const error = Date.now() >= this.pause.until ? "ASU's class search isn't responding. Try again in a minute."
+          : this.pause.refused ? "ASU's class search isn't accepting our requests right now, so we've paused. Try again later."
+          : "ASU's class search asked us to slow down, so we've paused for a bit. Try again later.";
+        return Response.json({ error }, { status: 502 });
       }
       console.error(e);
       return Response.json({ error: "Something went wrong. Try again." }, { status: 500 });
@@ -696,13 +815,15 @@ export class Watcher extends DurableObject<Env> {
       limit: MAX_WATCHES,
       alertsOn: this.subscription(device) !== null,
       email: this.savedEmail(device),
-      asuDown: this.failures > 1,
+      asuDown: this.failures > 1 || this.pause.strikes > 0,
+      paused: Date.now() < this.pause.until,
       lastGoodCheck: this.lastGoodCheck || null,
       now: Date.now(),
       watches: rows.flatMap(({ class: id, want }) => {
         const t = this.tracked.get(id);
         if (!t) return [];
         const { section, checkedAt, missing } = t;
+        t.seenAt = Date.now();
         return [{ id, want, ...section, checkedAt: checkedAt || null, unlisted: missing >= 3, link: asuLink(section.term, section.nbr) }];
       }),
     };
@@ -723,7 +844,7 @@ export class Watcher extends DurableObject<Env> {
     }
 
     const id = keyOf(term, nbr);
-    const section = this.tracked.get(id)?.section ?? (await readSection(this.env.ASU_API, term, nbr));
+    const { section, at } = this.known(id) ?? (await this.lookUp(term, nbr));
     if (!section) throw new HttpError(404, "ASU doesn't list that class number for this semester.");
     if (section.cancelled) throw new HttpError(409, "ASU has cancelled this section.");
     if (section.closesAt !== null && section.closesAt < Date.now()) {
@@ -736,7 +857,7 @@ export class Watcher extends DurableObject<Env> {
     if (!this.tracked.has(id)) {
       if (this.tracked.size >= MAX_CLASSES) throw new HttpError(503, "The watcher is full right now. Try again later.");
       this.sql.exec("INSERT INTO classes (id, section) VALUES (?, ?)", id, JSON.stringify(section));
-      this.tracked.set(id, { section, checkedAt: Date.now(), missing: 0 });
+      this.tracked.set(id, { section, checkedAt: at, triedAt: at, seenAt: at, missing: 0 });
     }
     this.sql.exec("INSERT INTO watches (class, device, want) VALUES (?, ?, ?)", id, device, want);
     this.count("watch");
@@ -745,15 +866,35 @@ export class Watcher extends DurableObject<Env> {
     await this.ensureRunning();
   }
 
-  private async getTerms() {
-    if (!this.terms || Date.now() - this.terms.at > 3_600_000) {
-      try {
-        this.terms = { at: Date.now(), list: await openTerms(this.env.ASU_API) };
-      } catch (e) {
-        if (!this.terms) throw e; // An old list is better than none.
-      }
+  /** A section that is being watched, or that a search has just shown. */
+  private known(id: string): { section: Section; at: number } | undefined {
+    const t = this.tracked.get(id);
+    if (t) return { section: t.section, at: t.checkedAt };
+    const recent = this.recent.get(id);
+    if (!recent || Date.now() - recent.at > REUSE_MS) return;
+    this.activity.reused++;
+    return recent;
+  }
+
+  private async lookUp(term: string, nbr: string): Promise<{ section: Section | null; at: number }> {
+    const { sections } = await this.searchTerm(term, { nbr });
+    return { section: sections.find((s) => s.nbr === nbr && s.term === term) ?? null, at: Date.now() };
+  }
+
+  private async getTerms(): Promise<Term[]> {
+    if (this.terms && Date.now() - this.terms.at < TERMS_REUSE_MS) return this.terms.list;
+    this.askingTerms ??= this.ask(() => openTerms(this.env.ASU_API)).then((list) => {
+      this.terms = { at: Date.now(), list };
+      this.saveSetting("terms", JSON.stringify(this.terms));
+      return list;
+    }).finally(() => { this.askingTerms = null; });
+    try {
+      return await this.askingTerms;
+    } catch (e) {
+      if (!this.terms) throw e;
+      this.terms.at = Date.now() - TERMS_REUSE_MS + TERMS_RETRY_MS; // An old list is better than none.
+      return this.terms.list;
     }
-    return this.terms.list;
   }
 
   /** Looks through every semester ASU has open, newest first, so nobody has to pick one. */
@@ -776,13 +917,18 @@ export class Watcher extends DurableObject<Env> {
 
   private searchTerm(term: string, query: Query) {
     const now = Date.now();
-    for (const [k, v] of this.searches) if (now - v.at > 20_000) this.searches.delete(k);
+    for (const saved of [this.searches, this.recent]) for (const [k, v] of saved) if (now - v.at > REUSE_MS) saved.delete(k);
     const key = `${term} ${JSON.stringify(query)}`;
     let hit = this.searches.get(key);
-    if (!hit) {
-      hit = { at: now, result: search(this.env.ASU_API, term, query) };
+    if (hit) this.activity.reused++;
+    else {
+      this.limit("searches", SEARCHES_PER_MINUTE);
+      hit = { at: now, result: this.ask(() => search(this.env.ASU_API, term, query)) };
       this.searches.set(key, hit);
-      hit.result.catch(() => this.searches.delete(key));
+      hit.result.then(
+        ({ sections }) => { for (const s of sections) this.recent.set(keyOf(s.term, s.nbr), { at: Date.now(), section: s }); },
+        () => this.searches.delete(key),
+      );
     }
     return hit.result;
   }

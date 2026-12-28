@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asuLink, endOfDay, newlyOpen, parseQuery, toSection, WANTS } from "../src/asu.ts";
+import { AsuError, asuLink, endOfDay, newlyOpen, parseQuery, pauseFor, readRetryAfter, toSection, troubleOf, WANTS } from "../src/asu.ts";
 import { b64url, createVapidKeys, encrypt, unb64url, validSubscription, vapidHeader } from "../src/push.ts";
 import { cleanEmail } from "../src/mail.ts";
 import { asuRow } from "./fixtures.ts";
@@ -105,4 +105,25 @@ test("the ASU link leaves out the setting that blanks ASU's page", () => {
 test("email addresses are checked before anything is sent", () => {
   assert.equal(cleanEmail(" Sparky@ASU.edu "), "sparky@asu.edu");
   for (const bad of ["", "sparky", "a@b", "a b@asu.edu", "a@asu.edu,b@asu.edu", "a@asu.edu\nBcc: x@y.com", 5]) assert.equal(cleanEmail(bad), null);
+});
+
+test("ASU's answers are told apart", () => {
+  assert.equal(troubleOf(429, 0), "limited");
+  assert.equal(troubleOf(503, 5000), "limited", "it said when to come back");
+  for (const status of [401, 403, 302]) assert.equal(troubleOf(status, 0), "refused");
+  for (const status of [500, 503, 404]) assert.equal(troubleOf(status, 0), "failed");
+
+  const now = Date.parse("2027-01-10T12:00:00Z");
+  assert.equal(readRetryAfter("120", now), 120_000);
+  assert.equal(readRetryAfter("Sun, 10 Jan 2027 12:02:00 GMT", now), 120_000);
+  for (const v of [null, "", "soon", "Sun, 10 Jan 2027 11:00:00 GMT"]) assert.equal(readRetryAfter(v, now), 0);
+});
+
+test("pauses grow, and are never shorter than ASU asked for", () => {
+  const minutes = (trouble: "limited" | "refused", before: number, retryAfter = 0, random = 0) =>
+    pauseFor(new AsuError("", trouble, retryAfter), before, 1, random) / 60_000;
+  assert.deepEqual([0, 1, 2, 9].map((n) => minutes("limited", n)), [1, 2, 4, 60]);
+  assert.deepEqual([0, 1, 2, 20].map((n) => minutes("refused", n)), [5, 10, 20, 1440]);
+  assert.equal(minutes("limited", 0, 3 * 3_600_000), 180);
+  assert.ok(minutes("limited", 0, 600_000, 0.5) > 10, "the random part only adds");
 });

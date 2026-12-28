@@ -1,7 +1,7 @@
 {
   "name": "Seat Scout for ASU students",
   "short_name": "Seat Scout",
-  "description": "Get a notification when a full ASU class opens up.",
+  "description": "Get a notification when a full ASU class opens up. An independent student project, not affiliated with ASU.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

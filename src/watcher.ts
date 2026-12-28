@@ -127,6 +127,7 @@ export class Watcher extends DurableObject<Env> {
   /** What we asked ASU since the last report, for the logs. Only totals, nothing about people. */
   private activity = noActivity();
   private reportedAt = Date.now();
+  private savedClock = "";
   private lastGoodCheck = 0;
   private lastCleanup = 0;
   private terms: { at: number; list: Term[] } | null = null;
@@ -192,6 +193,7 @@ export class Watcher extends DurableObject<Env> {
         section.held ??= section.reserved && section.open ? NaN : 0;
         this.tracked.set(row.id, { section, checkedAt: 0, triedAt: 0, seenAt: 0, missing: 0 });
       }
+      this.loadClock();
     });
   }
 
@@ -204,6 +206,35 @@ export class Watcher extends DurableObject<Env> {
   }
 
   // ---- The clock ----
+
+  /**
+   * Cloudflare drops this object from memory after about 10 quiet seconds, which is shorter than a tick. Without
+   * this, every wake-up would look like a fresh start and check again too soon. It is one row, whatever the number of classes.
+   */
+  private saveClock() {
+    const clock = JSON.stringify({
+      failures: this.failures,
+      quietUntil: this.quietUntil,
+      lastGoodCheck: this.lastGoodCheck,
+      activity: this.activity,
+      reportedAt: this.reportedAt,
+      classes: [...this.tracked].map(([id, t]) => [id, t.checkedAt, t.triedAt, t.seenAt, t.missing]),
+    });
+    if (clock === this.savedClock) return;
+    this.saveSetting("clock", clock);
+    this.savedClock = clock;
+  }
+
+  private loadClock() {
+    this.savedClock = this.setting("clock") ?? "";
+    if (!this.savedClock) return;
+    const { classes, ...rest } = JSON.parse(this.savedClock);
+    Object.assign(this, rest);
+    for (const [id, checkedAt, triedAt, seenAt, missing] of classes) {
+      const t = this.tracked.get(id);
+      if (t) Object.assign(t, { checkedAt, triedAt, seenAt, missing });
+    }
+  }
 
   async ensureRunning() {
     if (Date.now() - this.lastCleanup > 3_600_000) this.cleanUp(Date.now());
@@ -264,6 +295,7 @@ export class Watcher extends DurableObject<Env> {
       this.quietUntil = Date.now() + Math.min(this.tick * 2 ** this.failures, MAX_BACKOFF_MS) * (1 + Math.random() / 4);
     } else if (answered) this.failures = this.quietUntil = 0;
     this.report();
+    this.saveClock();
 
     if (this.anythingToSend()) return;
     if (!this.tracked.size) await this.ctx.storage.deleteAlarm();

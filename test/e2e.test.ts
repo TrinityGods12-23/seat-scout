@@ -135,7 +135,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   assert.equal((await c.call("POST", "/api/test/email")).status, 409, "no test email before confirming");
   assert.equal((await c.call("POST", `/api/email/confirm?token=${token}`)).status, 200);
   assert.equal((await c.call("POST", "/api/test/email")).status, 200);
-  assert.deepEqual([mails[1].to, mails[1].subject], [[{ email: "c@example.com" }], "Test: CSE 110 has 2 seats open"]);
+  assert.deepEqual([mails[1].to, mails[1].subject], [[{ email: "c@example.com" }], "TEST: CSE 110 has 2 seats OPEN!"]);
   assert.equal((await c.call("POST", "/api/test/email")).status, 429, "one test email a day");
   assert.equal((await c.call("POST", "/api/watches", watching)).data.watches.length, 1);
   assert.equal((await c.call("POST", "/api/email/confirm?token=wrong")).status, 404);
@@ -160,8 +160,9 @@ test("a full class opens and everyone watching hears about it once", async () =>
   const alert = a.decrypt(a.got()[0].body);
   assert.equal(alert.title, "CSE 100 has 2 seats open");
   await until("the email", () => mails.length === 3);
-  assert.deepEqual([mails[2].to, mails[2].subject], [[{ email: "c@example.com" }], "CSE 100 has 2 seats open"]);
-  assert.match(mails[2].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
+  assert.deepEqual([mails[2].to, mails[2].subject], [[{ email: "c@example.com" }], "SEAT ALERT: CSE 100 has 2 seats OPEN!"]);
+  assert.match(mails[1].textContent, /^TEST: .*This is a TEST, not a real opening/s);
+  assert.match(mails[2].textContent, /OPEN THE CLASS AT ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
   assert.match(alert.body, /Class 12440/);
   assert.match(alert.url, /^https:\/\/catalog\.apps\.asu\.edu\/.*keywords=12440&.*term=2271$/);
   assert.match(a.got()[0].headers.authorization, /^vapid t=.+, k=.+/);

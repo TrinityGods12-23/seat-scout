@@ -70,9 +70,18 @@ type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert" | "
 /** Arizona stays on UTC-7 all year. */
 const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().slice(0, 10);
 
-/** What an alert email says. */
-const alertText = (title: string, body: string, url?: string) =>
-  `${title}\n${body}\n\n${url ? `Open the class at ASU: ${url}\n\n` : ""}This doesn't hold the seat, so register soon if you still want it.`;
+/**
+ * What an alert email says, from the notification's words. Only key words are in capitals:
+ * whole sentences of them, or many exclamation marks, make spam filters suspicious.
+ */
+function alertEmail(label: string, title: string, body: string, url?: string) {
+  const subject = `${label}: ${title.replace(/open$/, "OPEN")}!`;
+  const link = url ? `OPEN THE CLASS AT ASU: ${url}\n\n` : "";
+  return {
+    subject,
+    text: `${subject}\n\n${body.replace(/\breserved\b/i, "RESERVED")}\n\n${link}This does NOT hold the seat, so register soon if you still want it!`,
+  };
+}
 const keyOf = (term: string, nbr: string) => `${term}-${nbr}`;
 
 async function inParallel<T>(items: T[], work: (item: T) => Promise<void>) {
@@ -327,12 +336,8 @@ export class Watcher extends DurableObject<Env> {
       let result: SendResult = "rejected";
       if (!stale && m.address && m.token) {
         const { title, body, url } = JSON.parse(m.message);
-        result = await this.email(
-          m.address,
-          m.token,
-          title,
-          alertText(title, body, url),
-        );
+        const { subject, text } = alertEmail("SEAT ALERT", title, body, url);
+        result = await this.email(m.address, m.token, subject, text);
       }
       if (result === "retry") this.sql.exec("UPDATE email_outbox SET tries = tries + 1 WHERE id = ?", m.id);
       else this.sql.exec("DELETE FROM email_outbox WHERE id = ?", m.id);
@@ -407,8 +412,8 @@ export class Watcher extends DurableObject<Env> {
     const result = await this.email(
       address,
       token,
-      "Confirm your Seat Scout alerts",
-      `Someone, hopefully you, asked Seat Scout to email this address when an ASU class opens.\n\nConfirm: ${this.site()}/email?confirm=${token}\n\nIf it wasn't you, ignore this message and you won't get any more.`,
+      "CONFIRM your Seat Scout alerts!",
+      `Someone, hopefully you, asked Seat Scout to email this address when an ASU class opens.\n\nCONFIRM YOUR EMAIL: ${this.site()}/email?confirm=${token}\n\nYou WON'T get any alerts by email until you open that link and press Confirm!\n\nIf it wasn't you, ignore this message and you won't get any more.`,
     );
     if (result !== "sent") throw new HttpError(502, "The confirmation email couldn't be sent. Check the address, or try again later.");
     this.sql.exec("INSERT OR IGNORE INTO devices (id) VALUES (?)", device);
@@ -637,10 +642,10 @@ export class Watcher extends DurableObject<Env> {
           throw new HttpError(429, "You've used today's test email. You can send another tomorrow. Real alerts aren't affected.");
         }
         this.count("confirmation");
-        const title = "Test: CSE 110 has 2 seats open";
         const watched = this.state(id).watches[0];
-        const text = alertText(title, "This is a sample, not a real opening. Real alerts look like this.", watched?.link);
-        const result = await this.email(row.address, row.token, title, text);
+        const sample = "This is a TEST, not a real opening. Your email alerts are working, and real ones look like this!";
+        const { subject, text } = alertEmail("TEST", "CSE 110 has 2 seats open", sample, watched?.link);
+        const result = await this.email(row.address, row.token, subject, text);
         if (result !== "sent") throw new HttpError(502, "The test email couldn't be sent. Try again later.");
         return { ok: true };
       }

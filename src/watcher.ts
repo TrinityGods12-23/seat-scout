@@ -76,7 +76,7 @@ const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().sl
  */
 function alertEmail(label: string, title: string, body: string, url?: string) {
   const subject = `${label}: ${title.replace(/open$/, "OPEN")}!`;
-  const link = url ? `OPEN THE CLASS AT ASU: ${url}\n\n` : "";
+  const link = url ? `Open the class at ASU: ${url}\n\n` : "";
   return {
     subject,
     text: `${subject}\n\n${body.replace(/\breserved\b/i, "RESERVED")}\n\n${link}This does NOT hold the seat, so register soon if you still want it!`,

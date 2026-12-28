@@ -30,7 +30,7 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 /** The page says this number too. Lists that were longer before the limit changed are kept. */
 const MAX_WATCHES = 8;
 const MAX_TERMS = 3;
-/** The page promises that no class waits longer than this. The last half minute is left as a margin. */
+/** The page gives this as the aim, not a promise. The last half minute is left as a margin. */
 const LONGEST_WAIT_MS = 8 * 60_000;
 const MAX_CLASSES = CHECKS_PER_TICK * (LONGEST_WAIT_MS / TICK_MS - 2);
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
@@ -40,7 +40,9 @@ const CONFIRMATIONS_PER_DAY = 80;
 const TEST_EMAILS_PER_DAY = 1;
 /** An alert older than this is dropped: the seat is most likely gone. */
 const ALERT_LIFE_MS = 15 * 60_000;
+/** The privacy policy gives the next four times too. */
 const DEAD_DEVICE_MS = 30 * 86_400_000;
+const IDLE_DEVICE_MS = 30 * 86_400_000;
 const UNCONFIRMED_MS = 2 * 86_400_000;
 const IDLE_EMAIL_MS = 30 * 86_400_000;
 
@@ -140,6 +142,9 @@ export class Watcher extends DurableObject<Env> {
       `);
       if (!this.sql.exec("SELECT 1 FROM pragma_table_info('watches') WHERE name = 'want'").toArray().length) {
         this.sql.exec("ALTER TABLE watches ADD COLUMN want TEXT NOT NULL DEFAULT 'any'");
+      }
+      if (!this.sql.exec("SELECT 1 FROM pragma_table_info('devices') WHERE name = 'idle_since'").toArray().length) {
+        this.sql.exec("ALTER TABLE devices ADD COLUMN idle_since INTEGER");
       }
       // One fresh start before launch. The signing key stays, so browsers that allowed notifications keep working.
       if (this.setting("reset") !== "2026-12-27") {
@@ -488,6 +493,13 @@ export class Watcher extends DurableObject<Env> {
       "DELETE FROM emails WHERE created < ? AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.device = emails.device)",
       now - IDLE_EMAIL_MS,
     );
+    // A browser with no classes has no use for its notification address. Opening the site starts the wait again.
+    this.sql.exec("UPDATE devices SET idle_since = NULL WHERE idle_since IS NOT NULL AND id IN (SELECT device FROM watches)");
+    this.sql.exec(
+      "UPDATE devices SET idle_since = ? WHERE idle_since IS NULL AND sub IS NOT NULL AND id NOT IN (SELECT device FROM watches)",
+      now,
+    );
+    this.sql.exec("UPDATE devices SET sub = NULL, idle_since = NULL WHERE idle_since < ?", now - IDLE_DEVICE_MS);
     const dead = this.sql
       .exec<{ id: string }>(
         "SELECT id FROM devices WHERE lost_at < ? AND id NOT IN (SELECT device FROM emails WHERE confirmed = 1)",
@@ -793,6 +805,7 @@ export class Watcher extends DurableObject<Env> {
 
   private saveDevice(id: string, sub: Subscription) {
     const packed = this.pack(sub);
+    this.sql.exec("UPDATE devices SET idle_since = NULL WHERE id = ? AND idle_since IS NOT NULL", id);
     if (JSON.stringify(this.subscription(id)) === packed) return;
     this.sql.exec(
       `INSERT INTO devices (id, sub) VALUES (?, ?)

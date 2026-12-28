@@ -14,7 +14,8 @@
     "SITE_URL": "https://myseatscout.pages.dev"
   },
   // Email alerts appear once these secrets are set in Cloudflare: BREVO_API_KEY, MAIL_FROM.
-  "observability": { "enabled": true },
+  // Keeps the watcher's own error messages, but no log of visits: those would hold each visitor's IP address and browser ID.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Every pull request gets its own test copy, with its own empty watch list and no effect on the live site.
   "previews": {
     "durable_objects": { "bindings": [{ "name": "WATCHER", "class_name": "Watcher" }] },

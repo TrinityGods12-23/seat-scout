@@ -516,6 +516,20 @@ function setState(next) {
   drawAlerts();
 }
 
+// ---- A small secret: five quick taps on the gold seat ----
+
+let taps = 0;
+let lastTap = 0;
+$("gold").addEventListener("click", (e) => {
+  taps = e.timeStamp - lastTap < 1500 ? taps + 1 : 1;
+  lastTap = e.timeStamp;
+  if (taps === 5) {
+    taps = 0; // Coming back should take five again.
+    location.href = "/stats";
+  }
+});
+$("gold").addEventListener("mousedown", (e) => e.preventDefault()); // Quick clicks would select the title.
+
 // ---- Starting up ----
 
 const isClassNumber = (text) => /^\d{5}$/.test(text);

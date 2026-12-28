@@ -162,7 +162,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("the email", () => mails.length === 3);
   assert.deepEqual([mails[2].to, mails[2].subject], [[{ email: "c@example.com" }], "SEAT ALERT: CSE 100 has 2 seats OPEN!"]);
   assert.match(mails[1].textContent, /^TEST: .*This is a TEST, not a real opening/s);
-  assert.match(mails[2].textContent, /OPEN THE CLASS AT ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
+  assert.match(mails[2].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
   assert.match(alert.body, /Class 12440/);
   assert.match(alert.url, /^https:\/\/catalog\.apps\.asu\.edu\/.*keywords=12440&.*term=2271$/);
   assert.match(a.got()[0].headers.authorization, /^vapid t=.+, k=.+/);

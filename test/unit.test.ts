@@ -49,7 +49,6 @@ test("each choice hears only about its own seats", () => {
   assert.deepEqual(hears(s(5, 0, "N"), s(5, 2)), [], "seats set aside later are not an opening");
   assert.deepEqual(hears(s(0, 0, "N"), s(1, 0, "N")), ["any", "general", "reserved"], "no reserved seats, so every seat counts");
   assert.deepEqual(hears(s(3, 0, "N"), s(4, 0, "N")), []);
-  assert.deepEqual(hears({ ...s(5, 0), held: NaN }, s(5, 2)), [], "a reading saved before reserved seats were counted");
 });
 
 test("a deadline lasts until midnight in Arizona", () => {

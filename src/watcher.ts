@@ -150,13 +150,15 @@ export class Watcher extends DurableObject<Env> {
       this.sql.exec(`
         CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS devices (
-          id TEXT PRIMARY KEY, sub TEXT, lost_at INTEGER, counted INTEGER NOT NULL DEFAULT 0
+          id TEXT PRIMARY KEY, sub TEXT, lost_at INTEGER, counted INTEGER NOT NULL DEFAULT 0, idle_since INTEGER
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS counts (
           day TEXT, name TEXT, n INTEGER NOT NULL, PRIMARY KEY (day, name)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS classes_ever (id TEXT PRIMARY KEY) WITHOUT ROWID;
-        CREATE TABLE IF NOT EXISTS watches (class TEXT, device TEXT, PRIMARY KEY (class, device)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS watches (
+          class TEXT, device TEXT, want TEXT NOT NULL DEFAULT 'any', PRIMARY KEY (class, device)
+        ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS watches_by_device ON watches (device);
         CREATE TABLE IF NOT EXISTS classes (id TEXT PRIMARY KEY, section TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS emails (
@@ -173,19 +175,6 @@ export class Watcher extends DurableObject<Env> {
           created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
         );
       `);
-      if (!this.sql.exec("SELECT 1 FROM pragma_table_info('watches') WHERE name = 'want'").toArray().length) {
-        this.sql.exec("ALTER TABLE watches ADD COLUMN want TEXT NOT NULL DEFAULT 'any'");
-      }
-      if (!this.sql.exec("SELECT 1 FROM pragma_table_info('devices') WHERE name = 'idle_since'").toArray().length) {
-        this.sql.exec("ALTER TABLE devices ADD COLUMN idle_since INTEGER");
-      }
-      // One fresh start before launch. The signing key stays, so browsers that allowed notifications keep working.
-      if (this.setting("reset") !== "2026-12-27") {
-        for (const table of ["devices", "counts", "classes_ever", "watches", "classes", "emails", "email_outbox", "outbox"]) {
-          this.sql.exec(`DELETE FROM ${table}`);
-        }
-        this.saveSetting("reset", "2026-12-27");
-      }
       if (this.setting("lists_cut_to") !== String(MAX_WATCHES)) {
         // The page shows each list in this order.
         this.sql.exec(
@@ -203,10 +192,7 @@ export class Watcher extends DurableObject<Env> {
       this.pause = JSON.parse(this.setting("asu_pause") ?? "null") ?? this.pause;
       this.terms = JSON.parse(this.setting("terms") ?? "null");
       for (const row of this.sql.exec<{ id: string; section: string }>("SELECT id, section FROM classes")) {
-        const section: Section = JSON.parse(row.section);
-        // Saved before reserved seats were counted. NaN matches neither "none" nor "some", so it can't cause an alert.
-        section.held ??= section.reserved && section.open ? NaN : 0;
-        this.tracked.set(row.id, { section, checkedAt: 0, triedAt: 0, seenAt: 0, missing: 0 });
+        this.tracked.set(row.id, { section: JSON.parse(row.section), checkedAt: 0, triedAt: 0, seenAt: 0, missing: 0 });
       }
       this.loadClock();
     });
@@ -231,6 +217,7 @@ export class Watcher extends DurableObject<Env> {
       failures: this.failures,
       quietUntil: this.quietUntil,
       lastGoodCheck: this.lastGoodCheck,
+      lastCleanup: this.lastCleanup,
       activity: this.activity,
       reportedAt: this.reportedAt,
       classes: [...this.tracked].map(([id, t]) => [id, t.checkedAt, t.triedAt, t.seenAt, t.missing]),
@@ -311,6 +298,11 @@ export class Watcher extends DurableObject<Env> {
     } else if (answered) this.failures = this.quietUntil = 0;
     this.report();
     this.saveClock();
+
+    // Waking up reads every class again. With this many, that would use up the day's free database reads, so stay awake.
+    if (this.tracked.size > CHECKS_PER_TICK * CHECK_EVERY_TICKS) {
+      await new Promise((r) => setTimeout(r, started + this.tick - 500 - Date.now()));
+    }
 
     if (this.anythingToSend()) return;
     if (!this.tracked.size) await this.ctx.storage.deleteAlarm();

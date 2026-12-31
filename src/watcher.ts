@@ -42,7 +42,7 @@ const REPORT_MS = 10 * 60_000;
 const MAX_WATCHES = 6;
 const MAX_TERMS = 3;
 /** The page gives this as the aim, not a promise. The last half minute is left as a margin. */
-const LONGEST_WAIT_MS = 8 * 60_000;
+const LONGEST_WAIT_MS = 10 * 60_000;
 /** Different classes watched by everyone together. */
 const MAX_CLASSES = CHECKS_PER_TICK * (LONGEST_WAIT_MS / TICK_MS - 2);
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */

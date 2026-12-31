@@ -433,8 +433,8 @@ function drawWatchButton() {
   $("watch").textContent = picked.size > 1 ? `Watch these ${picked.size} classes` : "Watch this class";
 }
 
-/** After this long without a reading, a count is only the last one we know. The site aims for 8 minutes. */
-const STALE_MS = 10 * 60_000;
+/** After this long without a reading, a count is only the last one we know. The site aims for 10 minutes. */
+const STALE_MS = 12 * 60_000;
 
 /** What we can say about a watched class: "unknown" is never shown as full or open. */
 function reading(w) {

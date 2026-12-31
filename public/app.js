@@ -149,7 +149,7 @@ function askPermission() {
     return answer;
   }).finally(() => { asking = null; });
   return within(samsungApp || unanswered ? 3_000 : 10_000, asking, samsungApp
-    ? "This app can't turn on notifications. See Notification above for what to do."
+    ? "This app can't turn on notifications. See Notifications above for what to do."
     : "Notifications are still off. If your device is asking about them, tap Allow, then try again.").catch((e) => {
     if (e.late) unanswered = true;
     drawAlerts();
@@ -166,7 +166,7 @@ async function allowPush() {
   const answer = await askPermission();
   if (answer !== "granted") {
     drawAlerts();
-    throw new Error("Seat Scout can't alert you until notifications are allowed. See Notification above.");
+    throw new Error("Seat Scout can't alert you until notifications are allowed. See Notifications above.");
   }
   await connectPush();
   drawAlerts();
@@ -191,7 +191,7 @@ function testArrives() {
   });
 }
 
-/** The Notification row of the form: what will happen, or what the person has to fix first. */
+/** The Notifications row of the form: what will happen, or what the person has to fix first. */
 function drawAlerts() {
   let text;
   const install = isApple && !installed;
@@ -250,7 +250,7 @@ function drawEmail() {
   $("email-text").textContent = !email ? ""
     : email.confirmed ? `Alerts go to ${email.address}.`
     : `Check ${email.address} for a link to confirm it, including the spam folder. No alerts go there until you do.`;
-  $("email-go").textContent = email ? "Remove" : "Add email";
+  $("email-go").textContent = email ? "Remove email" : "Add email";
   $("email-test-box").hidden = !email?.confirmed;
 }
 
@@ -295,6 +295,8 @@ if (samsung && !installed) {
   };
   addEventListener("appinstalled", () => ($("install-now").hidden = true));
 }
+// The installed app hides the install section, so links to it would go nowhere.
+if (installed) for (const link of document.querySelectorAll('#faq a[href="#install"]')) link.replaceWith(link.textContent);
 // The button in Samsung Internet opens this address in Chrome.
 if (new URLSearchParams(location.search).has("install")) {
   history.replaceState(null, "", "/#install");

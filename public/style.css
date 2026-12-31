@@ -83,7 +83,7 @@ section{display:grid;gap:10px}
 .alerts{display:grid;grid-template-columns:190px minmax(0,1fr) auto;gap:6px 14px;align-items:center}
 .alerts h2,.alerts label{font-size:17px;font-weight:600}
 .alerts label .hint{font-weight:400}
-#email-row{align-items:start}#email-row label{padding-top:9px}#email-text{padding-top:9px}#email-row .error,#email-hint{margin-top:5px}
+#email-row{align-items:start}#email-row label{padding-top:9px}#email-text{padding-top:9px;overflow-wrap:anywhere}#email-row .error,#email-hint{margin-top:5px}
 #email-go{min-width:136px}
 .acts{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
 #email-test{width:100%}#email-limit{margin-top:4px}
@@ -151,18 +151,25 @@ td .flag{display:block;font-size:15px;font-weight:600}
 #faq details{border-bottom:1px solid var(--line)}
 #faq ul{margin:0;padding:0 0 14px 38px;display:grid;gap:4px;max-width:76ch}
 #faq p:has(+ul){padding-bottom:6px}
-summary{cursor:pointer;padding:10px 0;font-weight:600}
+summary{cursor:pointer;padding:10px 0 10px 18px;text-indent:-18px;font-weight:600}
 summary:hover{color:var(--accent)}
 details p{padding:0 0 14px 18px;max-width:72ch}
 footer{border-top:1px solid var(--line);color:var(--soft);font-size:15px;padding-block:18px max(28px,env(safe-area-inset-bottom))}
 footer h2{font-size:15px;color:var(--ink)}footer a{display:inline-block;padding-block:4px}.disclaimer{margin-top:10px}.legal-links{display:flex;gap:18px}
 .legal{gap:22px}.legal p,.legal ul{max-width:72ch}.legal section{gap:6px}.legal ul{margin:0;padding-left:22px;display:grid;gap:6px}.legal .intro{margin-bottom:0}
 
+/* Tablets and small windows: stacked buttons leave room for the section and the email address. */
+@media(min-width:721px) and (max-width:960px){
+  .acts,.mine .act{flex-direction:column}
+  .acts{align-items:stretch}
+  .mine .act{align-items:flex-start;gap:8px;margin-top:0}
+  .mine td:nth-child(2){width:36%}
+}
 @media(max-width:720px){
   h1{font-size:26px}
   main:not(.home),.body{padding-top:20px;gap:28px}
   html:has(.picking){scroll-padding-bottom:200px}
-  .banner{padding:22px 20px 74px}.banner h1{font-size:40px}.banner p{font-size:17px}.banner .own{font-size:14px}
+  .banner{padding:22px 20px 74px}.banner h1{font-size:40px}.banner p{font-size:17px;margin-top:10px;text-wrap:balance}.banner .own{font-size:14px;margin-top:6px}
   .brand span{display:none}
   .bar{padding-block:6px 0}
   nav{order:1;width:100%;margin:0;gap:20px}
@@ -172,7 +179,7 @@ footer h2{font-size:15px;color:var(--ink)}footer a{display:inline-block;padding-
   .fields .hint,.fields .error{grid-column:auto}
   .fields .hint,.fields .error{order:1}.fields #find{order:2;margin-top:6px}
   #form>div{padding:16px}
-  .alerts button{justify-self:start}
+  .acts{flex-direction:column;align-items:stretch}
   .submit{flex-direction:column;align-items:stretch}
   .flush{padding-inline:16px}
   .steps,.phones{grid-template-columns:minmax(0,1fr)}
@@ -190,7 +197,8 @@ footer h2{font-size:15px;color:var(--ink)}footer a{display:inline-block;padding-
   .choose td:nth-child(5){grid-column:3;width:auto}
   .choose td:empty{display:none}
   .mine tr{display:flex;flex-wrap:wrap;align-items:center}
-  .mine .act{margin-top:0}
+  .mine .act{margin-top:0;gap:24px}
+  .mine .act a{display:flex;align-items:center;min-height:44px}.mine .act button{min-height:44px;padding-inline:20px}
   .mine td:nth-child(1){flex:1 1 50%;min-width:0}
   .mine td:nth-child(2){order:1;flex:0 0 100%}
   .mine td:nth-child(3){align-self:start}

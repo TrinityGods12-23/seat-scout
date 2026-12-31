@@ -28,9 +28,9 @@ npm run deploy      # needs a free Cloudflare account
 
 ## Limits
 
-Up to 26 different classes are watched at a time, for everyone together (`MAX_CLASSES`), and 8 per person. Then the
-page says it's full. The number can be raised: on Cloudflare's free plan, 120 classes still get a check a minute, and
-900 take seven and a half minutes, within the page's aim of eight. Any number of students can watch the same class, which is still one check.
+Each person can watch 6 classes. Up to 120 different classes are each checked once a
+minute. Beyond that the wait grows evenly, and 900 classes take seven and a half minutes. No more are accepted, because
+the page gives eight minutes as its aim, and then the page says it's full. Any number of students can watch the same class, which is still one check.
 A burst of alerts goes out at about 13 every 15 seconds.
 
 Emails stop at 290 a day, because Brevo's free plan allows 300. Past that, or if Brevo says

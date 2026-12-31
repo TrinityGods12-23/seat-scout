@@ -108,7 +108,7 @@ before(async () => {
   const env: NodeJS.ProcessEnv = { ...process.env, WRANGLER_SEND_METRICS: "false" };
   for (const k of Object.keys(env)) if (/^https?_proxy$/i.test(k)) delete env[k];
   app = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "8799", "--ip", "127.0.0.1",
-    "--persist-to", mkdtempSync(join(tmpdir(), "seat-")), "--var", `ASU_API:${mockOrigin}`, "--var", `DEV_PUSH_ORIGIN:${mockOrigin}`, "--var", "DEV_SPEED:6",
+    "--persist-to", mkdtempSync(join(tmpdir(), "seat-")), "--var", `ASU_API:${mockOrigin}`, "--var", `DEV_PUSH_ORIGIN:${mockOrigin}`, "--var", "DEV_SPEED:6", "--var", "DEV_MAX_CLASSES:20",
     "--var", `DEV_MAIL_API:${mockOrigin}/mail`, "--var", "BREVO_API_KEY:test", "--var", "MAIL_FROM:from@example.com", "--var", `SITE_URL:${APP}`],
     { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let log = "";
@@ -200,13 +200,13 @@ test("a full class opens and everyone watching hears about it once", async () =>
   assert.equal((await a.call("GET", "/api/stats")).data.watchingNow, 0);
 });
 
-test("people hear only about the seats they asked for, in up to 8 classes", async () => {
+test("people hear only about the seats they asked for, in up to 6 classes", async () => {
   const cls = { term: "2271", nbr: "22222" };
   const people = { any: browser(), general: browser(), reserved: browser() };
   for (const [want, x] of Object.entries(people)) {
     await x.call("PUT", "/api/device", x.sub());
     const { data } = await x.call("POST", "/api/watches", want === "general" ? cls : { ...cls, want });
-    assert.deepEqual([data.limit, data.watches[0].want], [8, want === "general" ? "any" : want]);
+    assert.deepEqual([data.limit, data.watches[0].want], [6, want === "general" ? "any" : want]);
   }
   assert.equal((await people.general.call("PATCH", "/api/watches", { id: "2271-22222", want: "general" })).data.watches[0].want, "general");
   assert.equal((await people.general.call("PATCH", "/api/watches", { id: "2271-22222", want: "x" })).status, 400);
@@ -226,9 +226,9 @@ test("people hear only about the seats they asked for, in up to 8 classes", asyn
   await new Promise((r) => setTimeout(r, 6000));
   assert.deepEqual(Object.values(people).map((x) => x.got().length), [2, 1, 1], "no repeats");
 
-  for (let i = 1; i < 8; i++) assert.equal((await people.any.call("POST", "/api/watches", { term: "2271", nbr: `3000${i}` })).status, 200);
-  const over = await people.any.call("POST", "/api/watches", { term: "2271", nbr: "30008" });
-  assert.deepEqual([over.status, over.data.error], [409, "You can watch 8 classes at a time. Remove one first."]);
+  for (let i = 1; i < 6; i++) assert.equal((await people.any.call("POST", "/api/watches", { term: "2271", nbr: `3000${i}` })).status, 200);
+  const over = await people.any.call("POST", "/api/watches", { term: "2271", nbr: "30006" });
+  assert.deepEqual([over.status, over.data.error], [409, "You can watch 6 classes at a time. Remove one first."]);
 });
 
 test("ASU is asked as little as possible, and left alone when it says so", async () => {
@@ -294,13 +294,13 @@ test("people are told when the site is full, and when the day's emails run out",
   const add = (x: ReturnType<typeof browser>, nbr: number) => patient(x, "POST", "/api/watches", { term: "2271", nbr: String(nbr) });
   const watching = async () => (await newcomer.call("GET", "/api/stats")).data.watchingNow as number;
   const start = await watching();
-  for (let i = 0; i < 26 - start; i++) assert.equal((await add(crowd[Math.floor(i / 8)], 40000 + i)).status, 200);
-  assert.equal(await watching(), 26);
+  for (let i = 0; i < 20 - start; i++) assert.equal((await add(crowd[Math.floor(i / 6)], 40000 + i)).status, 200);
+  assert.equal(await watching(), 20);
   const over = await add(newcomer, 49999);
   assert.equal(over.status, 503);
-  assert.match(over.data.error, /already watching 26 classes.*developer is working on expanding/);
+  assert.match(over.data.error, /already watching 20 classes.*developer is working on expanding/);
   const shared = await add(newcomer, 40000);
-  assert.deepEqual([shared.status, shared.data.full], [200, 26], "a class that is already watched still fits");
+  assert.deepEqual([shared.status, shared.data.full], [200, 20], "a class that is already watched still fits");
   assert.equal((await crowd[0].call("DELETE", "/api/watches?id=2271-40001")).data.full, null);
   assert.equal((await add(newcomer, 49999)).status, 200, "a freed spot can be used");
 

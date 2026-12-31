@@ -12,6 +12,8 @@ export interface Env extends MailEnv {
   DEV_PUSH_ORIGIN?: string;
   /** Also only for that test: runs the clock this many times faster. */
   DEV_SPEED?: string;
+  /** Also only for that test: a site that fills up sooner. */
+  DEV_MAX_CLASSES?: string;
 }
 
 // One object holds everything: who watches what, the last seat counts, and the clock.
@@ -37,13 +39,12 @@ const TERMS_REUSE_MS = 6 * 3_600_000;
 const TERMS_RETRY_MS = 5 * 60_000;
 const REPORT_MS = 10 * 60_000;
 /** The page says this number too. Lists that were longer before the limit changed are kept. */
-const MAX_WATCHES = 8;
+const MAX_WATCHES = 6;
 const MAX_TERMS = 3;
-/**
- * Different classes watched by everyone together. The owner's choice, well under what the clock can do:
- * 120 classes still get a check a minute, and 900 stay within the page's 8-minute aim.
- */
-const MAX_CLASSES = 26;
+/** The page gives this as the aim, not a promise. The last half minute is left as a margin. */
+const LONGEST_WAIT_MS = 8 * 60_000;
+/** Different classes watched by everyone together. */
+const MAX_CLASSES = CHECKS_PER_TICK * (LONGEST_WAIT_MS / TICK_MS - 2);
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
 const CONFIRMATIONS_PER_DAY = 80;
@@ -121,6 +122,7 @@ export class Watcher extends DurableObject<Env> {
   private tracked = new Map<string, Tracked>();
   private vapid!: VapidKeys;
   private origin = "";
+  private maxClasses = Number(this.env.DEV_MAX_CLASSES ?? MAX_CLASSES);
   private tick = TICK_MS / Number(this.env.DEV_SPEED ?? 1);
   /** Outages in a row, and when to check again after one. People can still search meanwhile. */
   private failures = 0;
@@ -851,7 +853,7 @@ export class Watcher extends DurableObject<Env> {
     const rows = this.sql.exec<{ class: string; want: string }>("SELECT class, want FROM watches WHERE device = ?", device).toArray();
     return {
       limit: MAX_WATCHES,
-      full: this.tracked.size >= MAX_CLASSES ? MAX_CLASSES : null,
+      full: this.tracked.size >= this.maxClasses ? this.maxClasses : null,
       emailsOut: this.emailsBackAt() !== null,
       alertsOn: this.subscription(device) !== null,
       email: this.savedEmail(device),
@@ -895,8 +897,8 @@ export class Watcher extends DurableObject<Env> {
     if (mine.some((w) => w.class === id)) return;
     if (mine.length >= MAX_WATCHES) throw new HttpError(409, `You can watch ${MAX_WATCHES} classes at a time. Remove one first.`);
     if (!this.tracked.has(id)) {
-      if (this.tracked.size >= MAX_CLASSES) {
-        throw new HttpError(503, `Seat Scout is already watching ${MAX_CLASSES} classes, the most it can right now. The developer is working on expanding it so more people can watch more classes. Try again later.`);
+      if (this.tracked.size >= this.maxClasses) {
+        throw new HttpError(503, `Seat Scout is already watching ${this.maxClasses} classes, the most it can right now. The developer is working on expanding it so more people can watch more classes. Try again later.`);
       }
       this.sql.exec("INSERT INTO classes (id, section) VALUES (?, ?)", id, JSON.stringify(section));
       this.tracked.set(id, { section, checkedAt: at, triedAt: at, seenAt: at, missing: 0 });

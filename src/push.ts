@@ -97,6 +97,16 @@ const PUSH_HOSTS = [
 ];
 
 /**
+ * What makes a push address unique. The same one can be spelled many ways (other host, extra query, escapes),
+ * so only the letters and digits of its token count.
+ */
+export function addressKey(endpoint: string): string {
+  const url = new URL(endpoint);
+  const token = url.hostname.endsWith(".notify.windows.com") ? url.searchParams.get("token") : url.pathname.split("/").pop();
+  return decodeURIComponent(token ?? "").replace(/[^a-z0-9]/gi, "");
+}
+
+/**
  * Checks a subscription sent by a browser. The host list matters: the server will
  * POST to this address later, so it must not be pointed anywhere else.
  */
@@ -110,7 +120,7 @@ export function validSubscription(v: any, devOrigin?: string): v is Subscription
       !url.port &&
       PUSH_HOSTS.some((h) => (h.startsWith(".") ? url.hostname.endsWith(h) : url.hostname === h));
     if (!known && !(devOrigin && url.origin === devOrigin)) return false;
-    return unb64url(v.keys.p256dh).length === 65 && unb64url(v.keys.auth).length === 16;
+    return addressKey(v.endpoint) !== "" && unb64url(v.keys.p256dh).length === 65 && unb64url(v.keys.auth).length === 16;
   } catch {
     return false;
   }

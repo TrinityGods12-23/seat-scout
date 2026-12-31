@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { AsuError, asuLink, newlyOpen, openTerms, parseQuery, pauseFor, readSection, search, WANTS, type Query, type Section, type Term, type Want } from "./asu.ts";
 import { cleanEmail, mailReady, sendMail, type MailEnv } from "./mail.ts";
-import { createVapidKeys, send, validSubscription, vapidHeader, type SendResult, type Subscription, type VapidKeys } from "./push.ts";
+import { addressKey, createVapidKeys, send, validSubscription, vapidHeader, type SendResult, type Subscription, type VapidKeys } from "./push.ts";
 
 export interface Env extends MailEnv {
   WATCHER: DurableObjectNamespace<Watcher>;
@@ -40,6 +40,9 @@ const TERMS_RETRY_MS = 5 * 60_000;
 const REPORT_MS = 10 * 60_000;
 /** The page says this number too. Lists that were longer before the limit changed are cut once, from the bottom. */
 const MAX_WATCHES = 6;
+/** Said only to someone who reaches it. Listed nowhere else on purpose. */
+const TESTS_PER_DAY = 5;
+const TESTS_OVER = `There's a limit of ${TESTS_PER_DAY} test notifications a day. You can send more tomorrow.`;
 const MAX_TERMS = 3;
 /** The page gives this as the aim, not a promise. The last half minute is left as a margin. */
 const LONGEST_WAIT_MS = 10 * 60_000;
@@ -152,6 +155,8 @@ export class Watcher extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS devices (
           id TEXT PRIMARY KEY, sub TEXT, lost_at INTEGER, counted INTEGER NOT NULL DEFAULT 0, idle_since INTEGER
         ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS devices_by_endpoint ON devices (json_extract(sub, '$.endpoint'));
+        CREATE INDEX IF NOT EXISTS devices_by_key ON devices (json_extract(sub, '$.key'));
         CREATE TABLE IF NOT EXISTS counts (
           day TEXT, name TEXT, n INTEGER NOT NULL, PRIMARY KEY (day, name)
         ) WITHOUT ROWID;
@@ -170,6 +175,9 @@ export class Watcher extends DurableObject<Env> {
           id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
           created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS tests_sent (
+          day TEXT, device TEXT, n INTEGER NOT NULL, PRIMARY KEY (day, device)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS outbox (
           id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
           created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
@@ -675,6 +683,7 @@ export class Watcher extends DurableObject<Env> {
         this.dropIfUnwatched(id);
       }
     }
+    this.sql.exec("DELETE FROM tests_sent WHERE day < ?", arizonaDay(now));
     this.sql.exec("DELETE FROM emails WHERE confirmed = 0 AND created < ?", now - UNCONFIRMED_MS);
     this.sql.exec(
       "DELETE FROM emails WHERE created < ? AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.device = emails.device)",
@@ -766,7 +775,7 @@ export class Watcher extends DurableObject<Env> {
         if (!validSubscription(sub, this.env.DEV_PUSH_ORIGIN)) {
           throw new HttpError(400, "This browser's notification address isn't supported.");
         }
-        this.saveDevice(this.device(req), sub);
+        await this.saveDevice(this.device(req), sub);
         return { ok: true };
       }
 
@@ -777,11 +786,8 @@ export class Watcher extends DurableObject<Env> {
         if (typeof from !== "string" || !validSubscription(to, this.env.DEV_PUSH_ORIGIN)) {
           throw new HttpError(400, "Bad request");
         }
-        this.sql.exec(
-          "UPDATE devices SET sub = ?, lost_at = NULL WHERE json_extract(sub, '$.endpoint') = ?",
-          this.pack(to),
-          from,
-        );
+        const moved = this.sql.exec<{ id: string }>("SELECT id FROM devices WHERE json_extract(sub, '$.endpoint') = ?", from).toArray()[0];
+        if (moved) await this.saveDevice(moved.id, to);
         return { ok: true };
       }
 
@@ -813,14 +819,18 @@ export class Watcher extends DurableObject<Env> {
         return { ok: true };
 
       case "POST /api/test": {
-        this.limit(`test ${ip}`, 5);
+        this.limit(ip, 40);
         const id = this.device(req);
+        const day = arizonaDay(Date.now());
+        const sent = this.sql.exec<{ n: number }>("SELECT n FROM tests_sent WHERE day = ? AND device = ?", day, id).toArray()[0]?.n ?? 0;
+        if (sent >= TESTS_PER_DAY) throw new HttpError(429, TESTS_OVER);
         const sub = this.subscription(id);
         if (!sub) throw new HttpError(409, "Turn on notifications first.");
         const message = { title: "Alerts are working", body: "This is how you'll hear about an open seat.", url: "/", tag: "test" };
         const result = await this.push(id, sub, JSON.stringify(message));
         if (result !== "sent") throw new HttpError(502, "The test alert could not be delivered. Turn notifications off and on, then try again.");
-        return { ok: true };
+        this.sql.exec("INSERT INTO tests_sent (day, device, n) VALUES (?, ?, 1) ON CONFLICT (day, device) DO UPDATE SET n = n + 1", day, id);
+        return { over: sent + 1 >= TESTS_PER_DAY ? TESTS_OVER : null };
       }
 
       case "POST /api/watches": {
@@ -992,16 +1002,45 @@ export class Watcher extends DurableObject<Env> {
   }
 
   private pack({ endpoint, keys }: Subscription) {
-    return JSON.stringify({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } });
+    return JSON.stringify({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, key: addressKey(endpoint) });
   }
 
-  private saveDevice(id: string, sub: Subscription) {
+  /**
+   * Only an address that its push service accepts is saved, and each address has one list. Otherwise a script
+   * could make up browsers and take every class spot.
+   */
+  private async saveDevice(id: string, sub: Subscription) {
     const packed = this.pack(sub);
     this.sql.exec("UPDATE devices SET idle_since = NULL WHERE id = ? AND idle_since IS NOT NULL", id);
     if (JSON.stringify(this.subscription(id)) === packed) return;
+    // A browser that lost its random id keeps its address, so its list and email follow it to the new id.
+    const key = addressKey(sub.endpoint);
+    const holder = () => this.sql.exec<{ id: string }>("SELECT id FROM devices WHERE json_extract(sub, '$.key') = ?", key).toArray()[0]?.id;
+    if (!holder()) {
+      const hello = { title: "Notifications are on", body: "This is where you'll hear about an open seat.", url: "/", tag: NOTICE };
+      if ((await this.push(id, sub, JSON.stringify(hello))) !== "sent") {
+        throw new HttpError(502, "Your browser's notification service didn't accept our first notification. Try again in a minute.");
+      }
+    }
+    const old = holder(); // Asked again, because another request may have saved it during the wait.
+    if (old && old !== id) this.moveDevice(old, id);
     this.sql.exec(
       `INSERT INTO devices (id, sub) VALUES (?, ?)
        ON CONFLICT (id) DO UPDATE SET sub = excluded.sub, lost_at = NULL`, id, packed);
+  }
+
+  private moveDevice(from: string, to: string) {
+    for (const table of ["watches", "emails", "outbox", "email_outbox", "tests_sent"]) {
+      this.sql.exec(`UPDATE OR IGNORE ${table} SET device = ? WHERE device = ?`, to, from);
+    }
+    // What is left was on both.
+    for (const table of ["watches", "emails"]) this.sql.exec(`DELETE FROM ${table} WHERE device = ?`, from);
+    this.sql.exec("DELETE FROM devices WHERE id = ?", from);
+    const over = this.sql.exec<{ class: string }>("SELECT class FROM watches WHERE device = ? ORDER BY class LIMIT -1 OFFSET ?", to, MAX_WATCHES).toArray();
+    for (const c of over) {
+      this.sql.exec("DELETE FROM watches WHERE class = ? AND device = ?", c.class, to);
+      this.dropIfUnwatched(c.class);
+    }
   }
 
   private async json(req: Request): Promise<any> {

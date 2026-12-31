@@ -22,7 +22,7 @@ separate sites, so a watch list made on one doesn't show on the other.
 npm install
 npm run dev         # http://localhost:8787
 npm test            # quick checks
-npm run test:e2e    # full class -> open seat -> decrypted alert, against stand-ins (about 40 s)
+npm run test:e2e    # full class -> open seat -> decrypted alert, against stand-ins (about 4 minutes)
 npm run deploy      # needs a free Cloudflare account
 ```
 
@@ -31,6 +31,8 @@ npm run deploy      # needs a free Cloudflare account
 Each person can watch 6 classes. Up to 120 different classes are each checked once a
 minute. Beyond that the wait grows evenly, and 1,140 classes take nine and a half minutes. No more are accepted, because
 the page gives ten minutes as its aim, and then the page says it's full. Any number of students can watch the same class, which is still one check.
+An address for browser notifications is saved only after its push service accepts a first notification, and each address
+has one list, so a script can't fill the site with made-up browsers. Real addresses, one per list, would still work.
 A burst of alerts goes out at about 13 every 15 seconds.
 
 Emails stop at 290 a day, because Brevo's free plan allows 300. Past that, or if Brevo says

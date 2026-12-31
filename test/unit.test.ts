@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AsuError, asuLink, endOfDay, newlyOpen, parseQuery, pauseFor, readRetryAfter, toSection, troubleOf, WANTS } from "../src/asu.ts";
-import { b64url, createVapidKeys, encrypt, unb64url, validSubscription, vapidHeader } from "../src/push.ts";
+import { addressKey, b64url, createVapidKeys, encrypt, unb64url, validSubscription, vapidHeader } from "../src/push.ts";
 import { cleanEmail } from "../src/mail.ts";
 import { asuRow } from "./fixtures.ts";
 
@@ -92,6 +92,15 @@ test("only real push services are accepted", async () => {
   assert.ok(!ok("https://fcm.googleapis.com.evil.com/x"));
   assert.ok(!ok("http://fcm.googleapis.com/x"));
   assert.ok(!ok("http://127.0.0.1/x"));
+});
+
+test("one push address can't pass as several", () => {
+  const same = (a: string, b: string) => addressKey(a) === addressKey(b);
+  const fcm = "https://fcm.googleapis.com/fcm/send/ab:c-D_1";
+  for (const other of ["https://fcm.googleapis.com/wp/ab:c-D_1", `${fcm}?x=1`, `${fcm}#x`, fcm.replace("D", "%44"), `${fcm}==`]) assert.ok(same(fcm, other), other);
+  assert.ok(same("https://a.notify.windows.com/w/?token=Bq%2bz%3d", "https://b.notify.windows.com/w/?x=1&token=Bq%2Bz"));
+  assert.ok(!same(fcm, fcm.replace("D", "d")));
+  assert.ok(!same("https://a.notify.windows.com/w/?token=Bqa", "https://a.notify.windows.com/w/?token=Bqb"));
 });
 
 test("the ASU link leaves out the setting that blanks ASU's page", () => {

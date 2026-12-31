@@ -618,11 +618,12 @@ $("email").addEventListener("input", () => emailError());
 $("test").addEventListener("click", () => busy($("test"), "Sending", async () => {
   await navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
   const arrived = testArrives();
-  await api("POST", "/api/test");
+  const { over } = await api("POST", "/api/test");
   say("Test notification sent. It should arrive in a few seconds.");
-  say(await arrived
+  const result = await arrived
     ? `The test reached this browser. If no notification appeared, ${hiddenBy}`
-    : "The test was sent, but hasn't reached this browser yet. Check that the browser is up to date, and that a VPN or ad blocker isn't stopping it.");
+    : "The test was sent, but hasn't reached this browser yet. Check that the browser is up to date, and that a VPN or ad blocker isn't stopping it.";
+  say(over ? `${result} ${over}` : result, Boolean(over));
 }));
 
 async function refresh() {

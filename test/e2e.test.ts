@@ -24,6 +24,7 @@ let mostTogether = 0;
 let pushStatus: number[] = [];
 let outOfCredit = false;
 const mails: any[] = [];
+const welcomed = new Set<string>();
 const pushes: { path: string; body: Buffer; headers: any }[] = [];
 
 const mock = createServer((req, res) => {
@@ -31,6 +32,9 @@ const mock = createServer((req, res) => {
   if (url.pathname.startsWith("/push/")) {
     const parts: Buffer[] = [];
     req.on("data", (p) => parts.push(p)).on("end", () => {
+      if (url.pathname.includes("made-up")) return void res.writeHead(410).end();
+      // The first one to each address only checks that the address works.
+      if (!welcomed.has(url.pathname)) return void (welcomed.add(url.pathname), res.writeHead(201).end());
       const status = pushStatus.shift() ?? 201;
       if (status === 201) pushes.push({ path: url.pathname, body: Buffer.concat(parts), headers: req.headers });
       res.writeHead(status).end();
@@ -277,6 +281,36 @@ test("ASU is asked as little as possible, and left alone when it says so", async
   await until("the class to look full again", async () => (await paused()).watches[0].open === 0);
   taken = 124;
   await until("a second alert after it filled and reopened", () => crowd.every((p) => p.got().length === 2));
+});
+
+test("a made-up address is refused, and an address has one list however it is spelled", async () => {
+  const [fake, x, again] = [browser(), browser(), browser()];
+  const cls = { term: "2271", nbr: "33333" };
+  assert.equal((await fake.call("PUT", "/api/device", { ...fake.sub(), endpoint: `${mockOrigin}/push/made-up` })).status, 502);
+  assert.equal((await fake.call("GET", "/api/state")).data.alertsOn, false);
+  assert.equal((await fake.call("POST", "/api/watches", cls)).status, 409);
+
+  await x.call("PUT", "/api/device", x.sub());
+  assert.equal((await x.call("POST", "/api/watches", cls)).data.watches.length, 1);
+  assert.equal((await x.call("POST", "/api/device/moved", { from: x.sub().endpoint, to: { ...x.sub(), endpoint: `${mockOrigin}/push/made-up` } })).status, 502);
+  assert.equal((await x.call("GET", "/api/state")).data.alertsOn, true, "a bad new address doesn't replace a good one");
+
+  const before = welcomed.size;
+  assert.equal((await again.call("PUT", "/api/device", { ...x.sub(), endpoint: `${x.sub().endpoint}?again=1` })).status, 200);
+  assert.equal(welcomed.size, before, "no second welcome");
+  assert.equal((await again.call("GET", "/api/state")).data.watches.length, 1, "the list follows the address");
+  const old = (await x.call("GET", "/api/state")).data;
+  assert.deepEqual([old.alertsOn, old.watches.length], [false, 0]);
+  assert.equal((await again.call("DELETE", "/api/watches?id=2271-33333")).status, 200);
+
+  for (let i = 1; i <= 5; i++) {
+    const { status, data } = await again.call("POST", "/api/test");
+    assert.deepEqual([status, Boolean(data.over)], [200, i === 5], `test notification ${i}`);
+  }
+  const sixth = await again.call("POST", "/api/test");
+  assert.equal(sixth.status, 429);
+  assert.match(sixth.data.error, /limit of 5 test notifications a day/);
+  assert.equal(x.got().length, 5);
 });
 
 test("people are told when the site is full, and when the day's emails run out", async () => {

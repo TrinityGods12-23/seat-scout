@@ -458,8 +458,7 @@ function drawWatches() {
   $("empty").textContent = "No active watches. Classes you watch will be listed here with their current status.";
   $("mine").hidden = !state.watches.length;
   const n = state.watches.length;
-  // Lists from before the limit was lowered can be longer.
-  $("used").textContent = !state.limit ? "" : n > state.limit ? `${n} classes, limit for new ones is ${state.limit}` : `${n} of ${state.limit} classes`;
+  $("used").textContent = !state.limit ? "" : `${n} of ${state.limit} classes`;
   redraw($("watches"), state.watches.map((w) => {
     const known = reading(w) === "known";
     const stop = el("button", { type: "button", id: `stop-${w.id}` }, "Stop");

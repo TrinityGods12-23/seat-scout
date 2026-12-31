@@ -38,7 +38,7 @@ const REUSE_MS = 60_000;
 const TERMS_REUSE_MS = 6 * 3_600_000;
 const TERMS_RETRY_MS = 5 * 60_000;
 const REPORT_MS = 10 * 60_000;
-/** The page says this number too. Lists that were longer before the limit changed are kept. */
+/** The page says this number too. Lists that were longer before the limit changed are cut once, from the bottom. */
 const MAX_WATCHES = 6;
 const MAX_TERMS = 3;
 /** The page gives this as the aim, not a promise. The last half minute is left as a margin. */
@@ -185,6 +185,16 @@ export class Watcher extends DurableObject<Env> {
           this.sql.exec(`DELETE FROM ${table}`);
         }
         this.saveSetting("reset", "2026-12-27");
+      }
+      if (this.setting("lists_cut_to") !== String(MAX_WATCHES)) {
+        // The page shows each list in this order.
+        this.sql.exec(
+          `DELETE FROM watches WHERE (class, device) IN (SELECT class, device FROM
+             (SELECT class, device, ROW_NUMBER() OVER (PARTITION BY device ORDER BY class) AS place FROM watches) WHERE place > ?)`,
+          MAX_WATCHES,
+        );
+        this.sql.exec("DELETE FROM classes WHERE id NOT IN (SELECT class FROM watches)");
+        this.saveSetting("lists_cut_to", String(MAX_WATCHES));
       }
       const saved = this.setting("vapid");
       this.vapid = saved ? JSON.parse(saved) : await createVapidKeys();
@@ -850,7 +860,7 @@ export class Watcher extends DurableObject<Env> {
   }
 
   private state(device: string) {
-    const rows = this.sql.exec<{ class: string; want: string }>("SELECT class, want FROM watches WHERE device = ?", device).toArray();
+    const rows = this.sql.exec<{ class: string; want: string }>("SELECT class, want FROM watches WHERE device = ? ORDER BY class", device).toArray();
     return {
       limit: MAX_WATCHES,
       full: this.tracked.size >= this.maxClasses ? this.maxClasses : null,

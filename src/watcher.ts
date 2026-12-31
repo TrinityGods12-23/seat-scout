@@ -954,7 +954,7 @@ export class Watcher extends DurableObject<Env> {
   /** Looks through every semester ASU has open, newest first, so nobody has to pick one. */
   private async search(q: string) {
     const query = parseQuery(q);
-    if (!query) throw new HttpError(400, "Enter a course like CSE 110, or a 5-digit class number.");
+    if (!query) throw new HttpError(400, "Enter a course like CHE 211, or a 5-digit class number.");
 
     const terms = (await this.getTerms()).slice(-MAX_TERMS).reverse();
     const found = await Promise.all(terms.map((t) => this.searchTerm(t.value, query)));

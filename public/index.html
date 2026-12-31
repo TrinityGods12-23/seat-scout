@@ -81,14 +81,17 @@
         <p id="email-text" hidden></p>
         <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="Any email" aria-describedby="email-hint email-error">
         <p id="email-hint" class="hint">Get the same alerts by email. We'll send a link to confirm it's yours. By adding it, you agree to our <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
+        <p id="emails-out" role="status" hidden></p>
         <p id="email-error" class="error" role="alert" hidden></p>
       </div>
-      <div class="acts">
-        <div id="email-test-box" hidden>
-          <button type="button" id="email-test" aria-describedby="email-limit">Test email</button>
-          <p id="email-limit" class="hint">Limit: 1 test email a day</p>
-        </div>
-        <button type="button" id="email-go">Add email</button>
+      <button type="button" id="email-go">Add email</button>
+    </div>
+
+    <div class="alerts warn" id="full" role="status" hidden>
+      <h2>All spots are taken</h2>
+      <div>
+        <p id="full-text"></p>
+        <p>The developer is working on expanding Seat Scout so more people can watch more classes. Please check back later.</p>
       </div>
     </div>
 
@@ -172,7 +175,8 @@
     <details><summary>Why doesn't it work on my iPhone or iPad?</summary><p>Apple allows notifications only from the Home Screen. <a href="#install">Install Seat Scout</a>, then open it from its new icon and add your classes there.</p></details>
     <details><summary>Can I install Seat Scout from Samsung Internet?</summary><p>Only as a browser shortcut: tap the three dots in the bottom right-hand corner, Add page to, then Home screen. To get the real app with alerts, <a href="#install">install it from Chrome</a>. If you already installed the app from Samsung Internet, remove it first, because it stops alerts in that browser too.</p></details>
     <details><summary>I set it up on my phone. Why is my laptop quiet?</summary><p>Each device and browser has its own list. Open Seat Scout on the other one and add your classes there too.</p></details>
-    <details id="faq-email" hidden><summary>Why didn't I get an email?</summary><p>Emails start only after you open the link we send and press Confirm. Check your spam folder for both the link and the alerts. We can send only a limited number of emails a day, so keep notifications on as well if you can.</p></details>
+    <details id="faq-email" hidden><summary>Why didn't I get an email?</summary><p>Emails start only after you open the link we send and press Confirm. Check your spam folder for both the link and the alerts. We can send only a limited number of emails a day. When they run out, the form above says so, and emails start again the next day. Keep notifications on as well if you can, because they have no daily limit.</p></details>
+    <details><summary>Why does it say all spots are taken?</summary><p>Seat Scout can watch 26 different classes at a time for everyone together. When it's full, you can still add a class that someone else is already watching. A spot opens when a class has nobody watching it anymore. The developer is working on expanding Seat Scout so more people can watch more classes.</p></details>
     <details><summary>The class has open seats. Why wasn't I told?</summary><p>We alert you when a class goes from full to open. If it already had open seats when you added it, you'll hear only if it fills up and opens again. For a class with reserved seats, also check which seats you asked to hear about.</p></details>
     <h3>How alerts work</h3>
     <details><summary>When will I get an alert?</summary><p>Once when a class goes from full to open, and again if it fills up and reopens. We usually check about once a minute. When many classes are being watched, it can slow down, but our aim is not to exceed 8 minutes. It can still take longer, for example if ASU's class search is down or asks us to slow down.</p></details>

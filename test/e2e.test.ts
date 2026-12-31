@@ -22,6 +22,7 @@ let asked = 0;
 let together = 0;
 let mostTogether = 0;
 let pushStatus: number[] = [];
+let outOfCredit = false;
 const mails: any[] = [];
 const pushes: { path: string; body: Buffer; headers: any }[] = [];
 
@@ -38,7 +39,10 @@ const mock = createServer((req, res) => {
   }
   if (url.pathname === "/mail") {
     let text = "";
-    req.on("data", (p) => (text += p)).on("end", () => { mails.push(JSON.parse(text)); res.writeHead(201).end("{}"); });
+    req.on("data", (p) => (text += p)).on("end", () => {
+      if (outOfCredit) return void res.writeHead(402).end('{"code":"not_enough_credits"}');
+      mails.push(JSON.parse(text)); res.writeHead(201).end("{}");
+    });
     return;
   }
   asked++;
@@ -140,11 +144,8 @@ test("a full class opens and everyone watching hears about it once", async () =>
   const token = /confirm=(\w+)/.exec(mails[0].textContent)![1];
   assert.equal((await fetch(`${APP}/email?confirm=${token}`)).status, 200);
   assert.equal((await c.call("GET", "/api/state")).data.email.confirmed, false, "opening the link alone changes nothing");
-  assert.equal((await c.call("POST", "/api/test/email")).status, 409, "no test email before confirming");
   assert.equal((await c.call("POST", `/api/email/confirm?token=${token}`)).status, 200);
-  assert.equal((await c.call("POST", "/api/test/email")).status, 200);
-  assert.deepEqual([mails[1].to, mails[1].subject], [[{ email: "c@example.com" }], "TEST: CSE 110 has 2 seats OPEN!"]);
-  assert.equal((await c.call("POST", "/api/test/email")).status, 429, "one test email a day");
+  assert.equal((await c.call("POST", "/api/test/email")).status, 404, "there is no test email");
   assert.equal((await c.call("POST", "/api/watches", watching)).data.watches.length, 1);
   assert.equal((await c.call("POST", "/api/email/confirm?token=wrong")).status, 404);
 
@@ -167,10 +168,9 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("both alerts", () => a.got().length === 1 && b.got().length === 1, 150);
   const alert = a.decrypt(a.got()[0].body);
   assert.equal(alert.title, "CSE 100 has 2 seats open");
-  await until("the email", () => mails.length === 3);
-  assert.deepEqual([mails[2].to, mails[2].subject], [[{ email: "c@example.com" }], "SEAT ALERT: CSE 100 has 2 seats OPEN!"]);
-  assert.match(mails[1].textContent, /^TEST: .*This is a TEST, not a real opening/s);
-  assert.match(mails[2].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
+  await until("the email", () => mails.length === 2);
+  assert.deepEqual([mails[1].to, mails[1].subject], [[{ email: "c@example.com" }], "SEAT ALERT: CSE 100 has 2 seats OPEN!"]);
+  assert.match(mails[1].textContent, /Open the class at ASU: https:\/\/catalog.*Stop these emails: \S+stop=\w+/s);
   assert.match(alert.body, /Class 12440/);
   assert.match(alert.url, /^https:\/\/catalog\.apps\.asu\.edu\/.*keywords=12440&.*term=2271$/);
   assert.match(a.got()[0].headers.authorization, /^vapid t=.+, k=.+/);
@@ -180,7 +180,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   await until("another check", () => checks > seen);
   await new Promise((r) => setTimeout(r, 2500));
   assert.equal(pushes.length, 2);
-  assert.equal(mails.length, 3);
+  assert.equal(mails.length, 2);
 
   // Totals, and a visit that is counted without an id.
   const ua = { "User-Agent": "Mozilla/5.0" };
@@ -194,7 +194,7 @@ test("a full class opens and everyone watching hears about it once", async () =>
   pushStatus = [410];
   await a.call("POST", "/api/test");
   assert.equal((await a.call("GET", "/api/state")).data.alertsOn, false);
-  await fetch(mails[2].headers["List-Unsubscribe"].slice(1, -1), { method: "POST" });
+  await fetch(mails[1].headers["List-Unsubscribe"].slice(1, -1), { method: "POST" });
   assert.equal((await c.call("GET", "/api/state")).data.email, null, "unsubscribing deletes the address");
   for (const x of [a, b, c]) assert.equal((await x.call("DELETE", "/api/watches?id=2271-12440")).data.watches.length, 0);
   assert.equal((await a.call("GET", "/api/stats")).data.watchingNow, 0);
@@ -277,4 +277,50 @@ test("ASU is asked as little as possible, and left alone when it says so", async
   await until("the class to look full again", async () => (await paused()).watches[0].open === 0);
   taken = 124;
   await until("a second alert after it filled and reopened", () => crowd.every((p) => p.got().length === 2));
+});
+
+test("people are told when the site is full, and when the day's emails run out", async () => {
+  // The site allows 40 changes a minute from one address, and every browser here shares one.
+  const patient = async (x: ReturnType<typeof browser>, method: string, path: string, body?: unknown) => {
+    for (;;) {
+      const r = await x.call(method, path, body);
+      if (r.status !== 429) return r;
+      await new Promise((go) => setTimeout(go, 5000));
+    }
+  };
+  const crowd = Array.from({ length: 4 }, browser);
+  for (const x of crowd) assert.equal((await patient(x, "PUT", "/api/device", x.sub())).status, 200);
+  const newcomer = crowd[3];
+  const add = (x: ReturnType<typeof browser>, nbr: number) => patient(x, "POST", "/api/watches", { term: "2271", nbr: String(nbr) });
+  const watching = async () => (await newcomer.call("GET", "/api/stats")).data.watchingNow as number;
+  const start = await watching();
+  for (let i = 0; i < 26 - start; i++) assert.equal((await add(crowd[Math.floor(i / 8)], 40000 + i)).status, 200);
+  assert.equal(await watching(), 26);
+  const over = await add(newcomer, 49999);
+  assert.equal(over.status, 503);
+  assert.match(over.data.error, /already watching 26 classes.*developer is working on expanding/);
+  const shared = await add(newcomer, 40000);
+  assert.deepEqual([shared.status, shared.data.full], [200, 26], "a class that is already watched still fits");
+  assert.equal((await crowd[0].call("DELETE", "/api/watches?id=2271-40001")).data.full, null);
+  assert.equal((await add(newcomer, 49999)).status, 200, "a freed spot can be used");
+
+  const sent = mails.length;
+  assert.equal((await patient(newcomer, "PUT", "/api/email", { address: "d@example.com" })).status, 200);
+  const token = /confirm=(\w+)/.exec(mails[sent].textContent)![1];
+  assert.equal((await patient(newcomer, "POST", `/api/email/confirm?token=${token}`)).status, 200);
+  assert.equal((await newcomer.call("GET", "/api/state")).data.emailsOut, false);
+  const alerts = (await newcomer.call("GET", "/api/stats")).data.alerts;
+  outOfCredit = true;
+  const late = await patient(crowd[1], "PUT", "/api/email", { address: "e@example.com" });
+  assert.equal(late.status, 503);
+  assert.match(late.data.error, /sent all the emails it can for today. Try again tomorrow/);
+  assert.equal(late.data.email, undefined);
+  assert.equal((await newcomer.call("GET", "/api/state")).data.emailsOut, true);
+  await until("the notice", () => newcomer.got().length === 1);
+  assert.equal(newcomer.decrypt(newcomer.got()[0].body).title, "Email alerts are paused for today");
+  assert.equal((await patient(crowd[1], "PUT", "/api/email", { address: "e@example.com" })).status, 503);
+  await new Promise((r) => setTimeout(r, 6000));
+  assert.equal(newcomer.got().length, 1, "told once a day");
+  assert.equal(crowd[1].got().length, 0, "only people who use email are told");
+  assert.equal((await newcomer.call("GET", "/api/stats")).data.alerts, alerts, "a notice isn't a seat alert");
 });

@@ -85,8 +85,7 @@ section{display:grid;gap:10px}
 .alerts label .hint{font-weight:400}
 #email-row{align-items:start}#email-row label{padding-top:9px}#email-text{padding-top:9px;overflow-wrap:anywhere}#email-row .error,#email-hint{margin-top:5px}
 #email-go{min-width:136px}
-.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
-#email-test{width:100%}#email-limit{margin-top:4px}
+#emails-out{margin-top:5px;font-weight:600}
 .alerts p{max-width:76ch}
 .alerts.warn{background:var(--warn)}
 .submit{display:flex;align-items:center;gap:10px 16px;background:var(--panel);border-radius:0 0 8px 8px}
@@ -160,9 +159,7 @@ footer h2{font-size:15px;color:var(--ink)}footer a{display:inline-block;padding-
 
 /* Tablets and small windows: stacked buttons leave room for the section and the email address. */
 @media(min-width:721px) and (max-width:960px){
-  .acts,.mine .act{flex-direction:column}
-  .acts{align-items:stretch}
-  .mine .act{align-items:flex-start;gap:8px;margin-top:0}
+  .mine .act{flex-direction:column;align-items:flex-start;gap:8px;margin-top:0}
   .mine td:nth-child(2){width:36%}
 }
 @media(max-width:720px){
@@ -179,7 +176,6 @@ footer h2{font-size:15px;color:var(--ink)}footer a{display:inline-block;padding-
   .fields .hint,.fields .error{grid-column:auto}
   .fields .hint,.fields .error{order:1}.fields #find{order:2;margin-top:6px}
   #form>div{padding:16px}
-  .acts{flex-direction:column;align-items:stretch}
   .submit{flex-direction:column;align-items:stretch}
   .flush{padding-inline:16px}
   .steps,.phones{grid-template-columns:minmax(0,1fr)}

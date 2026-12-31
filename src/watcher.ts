@@ -39,14 +39,16 @@ const REPORT_MS = 10 * 60_000;
 /** The page says this number too. Lists that were longer before the limit changed are kept. */
 const MAX_WATCHES = 8;
 const MAX_TERMS = 3;
-/** The page gives this as the aim, not a promise. The last half minute is left as a margin. */
-const LONGEST_WAIT_MS = 8 * 60_000;
-const MAX_CLASSES = CHECKS_PER_TICK * (LONGEST_WAIT_MS / TICK_MS - 2);
+/**
+ * Different classes watched by everyone together. The owner's choice, well under what the clock can do:
+ * 120 classes still get a check a minute, and 900 stay within the page's 8-minute aim.
+ */
+const MAX_CLASSES = 26;
 /** Brevo's free plan allows 300 a day. Confirmations may use only part of that. */
 const EMAILS_PER_DAY = 290;
 const CONFIRMATIONS_PER_DAY = 80;
-/** The page says this number too. */
-const TEST_EMAILS_PER_DAY = 1;
+/** Brevo doesn't say at what hour its day starts, so after it refuses for lack of credit, we try again this much later. */
+const EMAIL_RETRY_MS = 3_600_000;
 /** An alert older than this is dropped: the seat is most likely gone. */
 const ALERT_LIFE_MS = 15 * 60_000;
 /** The privacy policy gives the next four times too. */
@@ -85,6 +87,7 @@ type Count = "visitor" | "visit" | "student" | "watch" | "opening" | "alert" | "
 
 /** Arizona stays on UTC-7 all year. */
 const arizonaDay = (ms: number) => new Date(ms - 7 * 3_600_000).toISOString().slice(0, 10);
+const endOfToday = () => Date.parse(`${arizonaDay(Date.now())}T00:00:00-07:00`) + 86_400_000;
 
 /**
  * What an alert email says, from the notification's words. Only key words are in capitals:
@@ -98,6 +101,8 @@ function alertEmail(label: string, title: string, body: string, url?: string) {
     text: `${subject}\n\n${body.replace(/\breserved\b/i, "RESERVED")}\n\n${link}This does NOT hold the seat, so register soon if you still want it!`,
   };
 }
+/** Marks a notification that is about Seat Scout itself, not a seat. */
+const NOTICE = "notice";
 const keyOf = (term: string, nbr: string) => `${term}-${nbr}`;
 
 const noActivity = () => ({ requests: 0, reused: 0, failed: 0, limited: 0, refused: 0 });
@@ -156,9 +161,7 @@ export class Watcher extends DurableObject<Env> {
           device TEXT PRIMARY KEY, address TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
           confirmed INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
         ) WITHOUT ROWID;
-        CREATE TABLE IF NOT EXISTS test_emails (
-          day TEXT NOT NULL, device TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, device)
-        ) WITHOUT ROWID;
+        DROP TABLE IF EXISTS test_emails;
         CREATE TABLE IF NOT EXISTS email_outbox (
           id INTEGER PRIMARY KEY, device TEXT NOT NULL, message TEXT NOT NULL,
           created INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
@@ -176,7 +179,7 @@ export class Watcher extends DurableObject<Env> {
       }
       // One fresh start before launch. The signing key stays, so browsers that allowed notifications keep working.
       if (this.setting("reset") !== "2026-12-27") {
-        for (const table of ["devices", "counts", "classes_ever", "watches", "classes", "emails", "test_emails", "email_outbox", "outbox"]) {
+        for (const table of ["devices", "counts", "classes_ever", "watches", "classes", "emails", "email_outbox", "outbox"]) {
           this.sql.exec(`DELETE FROM ${table}`);
         }
         this.saveSetting("reset", "2026-12-27");
@@ -501,7 +504,7 @@ export class Watcher extends DurableObject<Env> {
       const result = stale || !a.sub ? "rejected" : await this.push(a.device, JSON.parse(a.sub), a.message);
       if (result === "retry") this.sql.exec("UPDATE outbox SET tries = tries + 1 WHERE id = ?", a.id);
       else this.sql.exec("DELETE FROM outbox WHERE id = ?", a.id);
-      if (result === "sent") this.count("alert");
+      if (result === "sent" && JSON.parse(a.message).tag !== NOTICE) this.count("alert");
     });
   }
 
@@ -528,16 +531,49 @@ export class Watcher extends DurableObject<Env> {
   // ---- Email ----
 
   private async email(to: string, token: string, subject: string, text: string): Promise<SendResult> {
-    if (this.today("email") >= EMAILS_PER_DAY) return "rejected";
+    if (this.emailsBackAt()) return "rejected";
     this.count("email"); // Counted first, so parallel sends can't pass the limit together.
+    if (this.today("email") >= EMAILS_PER_DAY) this.emailsRanOut(endOfToday());
     const site = this.site();
-    return sendMail(this.env, {
+    const result = await sendMail(this.env, {
       to,
       subject,
       text,
       stopUrl: `${site}/email?stop=${token}`,
       oneClickStop: `${site}/api/email/stop?token=${token}`,
     });
+    if (result !== "full") return result;
+    this.emailsRanOut(Date.now() + EMAIL_RETRY_MS);
+    return "rejected";
+  }
+
+  /** When emails can go out again, or null if they can now. */
+  private emailsBackAt(): number | null {
+    const until = Number(this.setting("emails_back_at") ?? 0);
+    return until > Date.now() ? until : null;
+  }
+
+  /** Stops emails until then. Once a day, it also tells everyone who relies on email and can get a notification. */
+  private emailsRanOut(until: number) {
+    this.saveSetting("emails_back_at", String(until));
+    const today = arizonaDay(Date.now());
+    if (this.setting("emails_out_told") === today) return;
+    this.saveSetting("emails_out_told", today);
+    console.warn("out of emails for today");
+    const message = JSON.stringify({
+      title: "Email alerts are paused for today",
+      body: "Seat Scout has sent all the emails it can today. They should be back tomorrow. You'll still get notifications on this device.",
+      url: "/",
+      tag: NOTICE,
+    });
+    // It starts at one try, so that seat alerts go first.
+    this.sql.exec(
+      `INSERT INTO outbox (device, message, created, tries)
+       SELECT d.id, ?, ?, 1 FROM devices d JOIN emails e ON e.device = d.id
+       WHERE d.sub IS NOT NULL AND e.confirmed = 1 AND d.id IN (SELECT device FROM watches)`,
+      message,
+      Date.now(),
+    );
   }
 
   private site() {
@@ -557,9 +593,8 @@ export class Watcher extends DurableObject<Env> {
     if (!address) throw new HttpError(400, "Enter a full email address.");
     const saved = this.savedEmail(device);
     if (saved?.confirmed && saved.address === address) return;
-    if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY || this.today("email") >= EMAILS_PER_DAY) {
-      throw new HttpError(503, "Email signups are full for today. Try again tomorrow. Browser notifications still work.");
-    }
+    const full = "Seat Scout has sent all the emails it can for today. Try again tomorrow. Notifications still work.";
+    if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY || this.emailsBackAt()) throw new HttpError(503, full);
     const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
     this.count("confirmation");
     const result = await this.email(
@@ -568,6 +603,7 @@ export class Watcher extends DurableObject<Env> {
       "CONFIRM your Seat Scout alerts!",
       `Someone, hopefully you, asked Seat Scout to email this address when an ASU class opens.\n\nCONFIRM YOUR EMAIL: ${this.site()}/email?confirm=${token}\n\nYou WON'T get any alerts by email until you open that link and press Confirm!\n\nIf it wasn't you, ignore this message and you won't get any more.`,
     );
+    if (result === "rejected" && this.emailsBackAt()) throw new HttpError(503, full);
     if (result !== "sent") throw new HttpError(502, "The confirmation email couldn't be sent. Check the address, or try again later.");
     this.sql.exec("INSERT OR IGNORE INTO devices (id) VALUES (?)", device);
     this.sql.exec(
@@ -635,7 +671,6 @@ export class Watcher extends DurableObject<Env> {
         this.dropIfUnwatched(id);
       }
     }
-    this.sql.exec("DELETE FROM test_emails WHERE day < ?", arizonaDay(now));
     this.sql.exec("DELETE FROM emails WHERE confirmed = 0 AND created < ?", now - UNCONFIRMED_MS);
     this.sql.exec(
       "DELETE FROM emails WHERE created < ? AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.device = emails.device)",
@@ -784,35 +819,6 @@ export class Watcher extends DurableObject<Env> {
         return { ok: true };
       }
 
-      case "POST /api/test/email": {
-        this.limit(`test email ${ip}`, 3);
-        const id = this.device(req);
-        // Only ever to a confirmed address, and within the same daily share as confirmations.
-        const row = this.sql
-          .exec<{ address: string; token: string }>("SELECT address, token FROM emails WHERE device = ? AND confirmed = 1", id)
-          .toArray()[0];
-        if (!row) throw new HttpError(409, "Confirm your email first.");
-        if (this.today("confirmation") >= CONFIRMATIONS_PER_DAY) throw new HttpError(503, "No more test emails today. Try again tomorrow.");
-        const day = arizonaDay(Date.now());
-        const used = this.sql
-          .exec<{ n: number }>(
-            "INSERT INTO test_emails (day, device, n) VALUES (?, ?, 1) ON CONFLICT (day, device) DO UPDATE SET n = n + 1 RETURNING n",
-            day,
-            id,
-          )
-          .one().n;
-        if (used > TEST_EMAILS_PER_DAY) {
-          throw new HttpError(429, "You've used today's test email. You can send another tomorrow. Real alerts aren't affected.");
-        }
-        this.count("confirmation");
-        const watched = this.state(id).watches[0];
-        const sample = "This is a TEST, not a real opening. Your email alerts are working, and real ones look like this!";
-        const { subject, text } = alertEmail("TEST", "CSE 110 has 2 seats open", sample, watched?.link);
-        const result = await this.email(row.address, row.token, subject, text);
-        if (result !== "sent") throw new HttpError(502, "The test email couldn't be sent. Try again later.");
-        return { ok: true };
-      }
-
       case "POST /api/watches": {
         this.limit(ip, 40);
         const { term, nbr, want } = await this.json(req);
@@ -845,6 +851,8 @@ export class Watcher extends DurableObject<Env> {
     const rows = this.sql.exec<{ class: string; want: string }>("SELECT class, want FROM watches WHERE device = ?", device).toArray();
     return {
       limit: MAX_WATCHES,
+      full: this.tracked.size >= MAX_CLASSES ? MAX_CLASSES : null,
+      emailsOut: this.emailsBackAt() !== null,
       alertsOn: this.subscription(device) !== null,
       email: this.savedEmail(device),
       asuDown: this.failures > 1 || this.pause.strikes > 0,
@@ -887,7 +895,9 @@ export class Watcher extends DurableObject<Env> {
     if (mine.some((w) => w.class === id)) return;
     if (mine.length >= MAX_WATCHES) throw new HttpError(409, `You can watch ${MAX_WATCHES} classes at a time. Remove one first.`);
     if (!this.tracked.has(id)) {
-      if (this.tracked.size >= MAX_CLASSES) throw new HttpError(503, "The watcher is full right now. Try again later.");
+      if (this.tracked.size >= MAX_CLASSES) {
+        throw new HttpError(503, `Seat Scout is already watching ${MAX_CLASSES} classes, the most it can right now. The developer is working on expanding it so more people can watch more classes. Try again later.`);
+      }
       this.sql.exec("INSERT INTO classes (id, section) VALUES (?, ?)", id, JSON.stringify(section));
       this.tracked.set(id, { section, checkedAt: at, triedAt: at, seenAt: at, missing: 0 });
     }

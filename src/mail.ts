@@ -21,7 +21,7 @@ export function cleanEmail(v: unknown): string | null {
 export async function sendMail(
   env: MailEnv,
   mail: { to: string; subject: string; text: string; stopUrl: string; oneClickStop: string },
-): Promise<SendResult> {
+): Promise<SendResult | "full"> {
   try {
     const res = await fetch(env.DEV_MAIL_API ?? "https://api.brevo.com/v3/smtp/email", {
       method: "POST",
@@ -42,6 +42,7 @@ export async function sendMail(
     // Brevo's error code only: the full reply can repeat the address.
     const { code } = (await res.json().catch(() => ({}))) as { code?: string };
     console.warn(`email service answered ${res.status} ${code ?? ""}`);
+    if (res.status === 402 || code === "not_enough_credits") return "full";
     return res.status === 429 || res.status >= 500 ? "retry" : "rejected";
   } catch {
     return "retry";

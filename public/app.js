@@ -197,7 +197,7 @@ function drawAlerts() {
   const install = isApple && !installed;
   let warn = true;
   let turnOn = false;
-  const byEmail = state.email?.confirmed;
+  const byEmail = state.email?.confirmed && !state.emailsOut;
   if (install) {
     text = "On iPhone and iPad, notifications work only after you install Seat Scout on your Home Screen.";
   } else if (!canPush) {
@@ -231,7 +231,7 @@ function drawAlerts() {
   if (warn && byEmail) {
     text = `Off for this device. Alerts go to your email instead.${install ? " To get notifications here too, install Seat Scout." : ""}`;
     warn = false;
-  } else if (warn && config?.email) {
+  } else if (warn && config?.email && !state.emailsOut) {
     text += " You can also use email instead.";
   }
   $("alerts").classList.toggle("warn", warn);
@@ -248,10 +248,13 @@ function drawEmail() {
   $("email").hidden = $("email-hint").hidden = Boolean(email);
   $("email-text").hidden = !email;
   $("email-text").textContent = !email ? ""
-    : email.confirmed ? `Alerts go to ${email.address}.`
+    : email.confirmed ? `${state.emailsOut ? "Your email is" : "Alerts go to"} ${email.address}.`
     : `Check ${email.address} for a link to confirm it, including the spam folder. No alerts go there until you do.`;
   $("email-go").textContent = email ? "Remove email" : "Add email";
-  $("email-test-box").hidden = !email?.confirmed;
+  $("emails-out").hidden = !state.emailsOut;
+  $("emails-out").textContent = !email
+    ? "Seat Scout has sent all the emails it can for today. You can add yours tomorrow. Notifications still work."
+    : `Seat Scout has sent all the emails it can for today, so nothing goes to your email until tomorrow. ${state.alertsOn ? "You'll still get notifications on this device." : "Turn on notifications so you don't miss a seat."}`;
 }
 
 function emailError(text = "") {
@@ -514,6 +517,8 @@ function setState(next) {
   state = next;
   loaded = true;
   clockSkew = next.now - Date.now();
+  $("full").hidden = !state.full;
+  if (state.full) $("full-text").textContent = `Seat Scout is watching ${state.full} classes, the most it can right now. You can still add a class that someone else is already watching.`;
   drawWatches();
   drawAlerts();
 }
@@ -619,10 +624,6 @@ $("test").addEventListener("click", () => busy($("test"), "Sending", async () =>
   say(await arrived
     ? `The test reached this browser. If no notification appeared, ${hiddenBy}`
     : "The test was sent, but hasn't reached this browser yet. Check that the browser is up to date, and that a VPN or ad blocker isn't stopping it.");
-}));
-$("email-test").addEventListener("click", () => busy($("email-test"), "Sending", async () => {
-  await api("POST", "/api/test/email");
-  say("Test email sent. Check your spam folder too.");
 }));
 
 async function refresh() {

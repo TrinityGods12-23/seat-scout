@@ -16,6 +16,9 @@ to the `seat-scout` Worker through a service binding named `SITE`. It needs no r
 The Worker's own address, https://seat-scout.seatscout.workers.dev, keeps working. Browsers treat the two as
 separate sites, so a watch list made on one doesn't show on the other.
 
+`public/google….html.html` proves to Google Search Console who owns the site, so it has to stay. The double ending is on
+purpose: Cloudflare redirects `x.html` to `x`, but serves `x.html.html` at `x.html`, the address Google checks.
+
 ## Run it
 
 ```
